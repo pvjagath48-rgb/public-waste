@@ -22,7 +22,7 @@ CREATE INDEX IF NOT EXISTS collection_records_task_created_idx
   ON public.collection_records (task_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS activity_logs_entity_created_idx
   ON public.activity_logs (entity_type, entity_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS worker_locations_ward_updated_idx
-  ON public.worker_locations (ward_id, last_updated_at DESC);
+CREATE INDEX IF NOT EXISTS worker_locations_worker_updated_idx
+  ON public.worker_locations (worker_id, last_updated_at DESC);
 
 COMMIT;

@@ -348,7 +348,7 @@ SET search_path = ''
 AS $function$
   SELECT 6371000.0 * 2.0 * pg_catalog.asin(
     pg_catalog.sqrt(
-      pg_catalog.least(
+      LEAST(
         1.0::double precision,
         pg_catalog.power(pg_catalog.sin(pg_catalog.radians(lat2 - lat1) / 2.0), 2)
         + pg_catalog.cos(pg_catalog.radians(lat1))
