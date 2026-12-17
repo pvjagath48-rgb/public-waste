@@ -186,18 +186,6 @@ export async function sendPasswordResetEmail(email: string): Promise<void> {
   if (error) throw error
 }
 
-export async function resendSignupConfirmation(email: string): Promise<void> {
-  const { error } = await getSupabaseClient().auth.resend({
-    type: 'signup',
-    email,
-    options: {
-      emailRedirectTo: getEmailRedirectUrl('/login/citizen'),
-    },
-  })
-
-  if (error) throw error
-}
-
 export async function updatePassword(password: string): Promise<void> {
   const { error } = await getSupabaseClient().auth.updateUser({ password })
   if (error) throw error

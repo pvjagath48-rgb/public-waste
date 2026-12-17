@@ -24,7 +24,6 @@ import { useAuth } from '../../context/useAuth.ts'
 import { getFriendlyAuthError } from '../../services/authErrors.ts'
 import {
   getOwnProfile,
-  resendSignupConfirmation,
   signInWithPassword,
   signOut,
 } from '../../services/authService.ts'
@@ -58,8 +57,6 @@ const portalIcons: Record<LoginPortal, typeof ShieldCheck> = {
 export function LoginPage({ fixedPortal }: { fixedPortal?: LoginPortal }) {
   const [passwordVisible, setPasswordVisible] = useState(false)
   const [requestError, setRequestError] = useState<string | null>(null)
-  const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null)
-  const [resendState, setResendState] = useState<'idle' | 'sending' | 'sent'>('idle')
   const location = useLocation()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -95,8 +92,6 @@ export function LoginPage({ fixedPortal }: { fixedPortal?: LoginPortal }) {
 
   const onSubmit = handleSubmit(async (values) => {
     setRequestError(null)
-    setUnconfirmedEmail(null)
-    setResendState('idle')
     try {
       const user = await signInWithPassword(
         values.email.trim().toLowerCase(),
@@ -126,32 +121,9 @@ export function LoginPage({ fixedPortal }: { fixedPortal?: LoginPortal }) {
 
       navigate(getPostLoginPath(returnFrom, userProfile.role), { replace: true })
     } catch (error) {
-      const authError =
-        typeof error === 'object' && error !== null
-          ? (error as { code?: unknown; message?: unknown })
-          : undefined
-      const errorCode = typeof authError?.code === 'string' ? authError.code : ''
-      const errorMessage =
-        typeof authError?.message === 'string' ? authError.message.toLowerCase() : ''
-      if (errorCode === 'email_not_confirmed' || errorMessage.includes('email not confirmed')) {
-        setUnconfirmedEmail(values.email.trim().toLowerCase())
-      }
       setRequestError(getFriendlyAuthError(error))
     }
   })
-
-  async function handleResendConfirmation() {
-    if (!unconfirmedEmail) return
-    setResendState('sending')
-    setRequestError(null)
-    try {
-      await resendSignupConfirmation(unconfirmedEmail)
-      setResendState('sent')
-    } catch (error) {
-      setResendState('idle')
-      setRequestError(getFriendlyAuthError(error))
-    }
-  }
 
   if (!activePortal) {
     return (
@@ -272,25 +244,6 @@ export function LoginPage({ fixedPortal }: { fixedPortal?: LoginPortal }) {
           </AuthMessage>
         )}
         {requestError && <AuthMessage>{requestError}</AuthMessage>}
-        {unconfirmedEmail && (
-          <div className="grid gap-2">
-            {resendState === 'sent' ? (
-              <AuthMessage tone="success">
-                A new verification link was sent. Check your inbox and spam folder.
-              </AuthMessage>
-            ) : (
-              <Button
-                className="w-full"
-                loading={resendState === 'sending'}
-                onClick={handleResendConfirmation}
-                type="button"
-                variant="secondary"
-              >
-                Resend verification email
-              </Button>
-            )}
-          </div>
-        )}
         <TextField
           autoComplete="email"
           error={errors.email?.message}
