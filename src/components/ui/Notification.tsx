@@ -17,7 +17,7 @@ const appearance: Record<
 > = {
   success: { icon: CheckCircle2, color: 'text-neon', role: 'status' },
   error: { icon: AlertCircle, color: 'text-danger', role: 'alert' },
-  info: { icon: Info, color: 'text-sky-200', role: 'status' },
+  info: { icon: Info, color: 'text-info', role: 'status' },
 }
 
 export function Notification({
@@ -43,12 +43,12 @@ export function Notification({
         >
           <Icon aria-hidden="true" className={`mt-0.5 shrink-0 ${color}`} size={18} />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-white">{title}</p>
+            <p className="text-ink text-sm font-semibold">{title}</p>
             <p className="text-mist mt-1 text-sm leading-5">{message}</p>
           </div>
           <button
             aria-label="Dismiss notification"
-            className="text-muted rounded-md p-1 transition hover:bg-white/5 hover:text-white"
+            className="text-muted hover:bg-panel-soft hover:text-ink rounded-md p-1 transition"
             onClick={onDismiss}
             type="button"
           >

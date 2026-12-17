@@ -12,6 +12,17 @@ export interface AnalyticsFilters {
   workerId: string
 }
 
+export interface WardComparisonRow {
+  ward: string
+  wardId: string
+  totalComplaints: number
+  pendingComplaints: number
+  resolvedComplaints: number
+  resolutionRatePercent: number | null
+  collections: number
+  quantityKg: number
+}
+
 export interface AnalyticsData {
   filters: AnalyticsFilters
   totals: {
@@ -36,6 +47,7 @@ export interface AnalyticsData {
     quantityKg: number
     mixedUnits: number
   }>
+  wardComparison: WardComparisonRow[]
   categoryDistribution: Array<{ category: string; complaints: number }>
   workerPerformance: Array<{
     worker: string
@@ -43,6 +55,7 @@ export interface AnalyticsData {
     completed: number
     efficiency: number | null
     averageCompletionHours: number | null
+    collectedKg: number
   }>
   complaintReport: Array<{
     complaint: string
@@ -62,6 +75,7 @@ export interface AnalyticsData {
   wardReport: Array<{
     ward: string
     complaints: number
+    resolved: number
     collections: number
     quantityKg: number
   }>
@@ -138,7 +152,7 @@ export async function getAdminAnalytics(
   const complaintIds = complaints.map((complaint) => complaint.id)
   const [wardsResult, categoriesResult, historiesResult, workersResult] =
     await Promise.all([
-      client.from('wards').select('id, ward_number, ward_name'),
+      client.from('wards').select('id, ward_number, ward_name').order('ward_number'),
       client.from('waste_categories').select('id, name'),
       complaintIds.length
         ? client
@@ -154,11 +168,11 @@ export async function getAdminAnalytics(
     ])
   for (const result of [wardsResult, categoriesResult, historiesResult, workersResult])
     assertError(result.error)
+  const wardList = z
+    .array(z.object({ id: uuid, ward_number: z.number(), ward_name: z.string() }))
+    .parse(wardsResult.data)
   const wards = new Map(
-    z
-      .array(z.object({ id: uuid, ward_number: z.number(), ward_name: z.string() }))
-      .parse(wardsResult.data)
-      .map((ward) => [ward.id, `${ward.ward_number} · ${ward.ward_name}`]),
+    wardList.map((ward) => [ward.id, `${ward.ward_number} · ${ward.ward_name}`]),
   )
   const categories = new Map(
     z
@@ -222,7 +236,7 @@ export async function getAdminAnalytics(
     .array(
       z.object({
         task_id: uuid,
-        waste_quantity: z.number(),
+        waste_quantity: z.coerce.number(),
         quantity_unit: z.string(),
         created_at: z.string(),
       }),
@@ -234,14 +248,14 @@ export async function getAdminAnalytics(
       z.object({
         id: uuid,
         employee_number: z.string(),
-        profile: z.object({ full_name: z.string().nullable() }),
+        profile: z.object({ full_name: z.string().nullable() }).nullable(),
       }),
     )
     .parse(workersResult.data)
   const workerNames = new Map(
     workerRows.map((worker) => [
       worker.id,
-      worker.profile.full_name ?? worker.employee_number,
+      worker.profile?.full_name ?? worker.employee_number,
     ]),
   )
   const pending = complaints.filter((complaint) =>
@@ -273,13 +287,19 @@ export async function getAdminAnalytics(
   >()
   const workerMap = new Map<
     string,
-    { assigned: number; completed: number; completionHours: number[] }
+    {
+      assigned: number
+      completed: number
+      completionHours: number[]
+      collectedKg: number
+    }
   >()
   tasks.forEach((task) => {
     const worker = workerMap.get(task.worker_id) ?? {
       assigned: 0,
       completed: 0,
       completionHours: [],
+      collectedKg: 0,
     }
     worker.assigned += 1
     if (task.task_status === 'completed') {
@@ -290,9 +310,11 @@ export async function getAdminAnalytics(
             3600000,
         )
     }
-    workerMap.set(task.worker_id, worker)
     const record = recordsByTask.get(task.id)
     if (record) {
+      const kg = quantityInKg(record.waste_quantity, record.quantity_unit)
+      if (kg !== null) worker.collectedKg += kg
+
       const period = periodFor(record.created_at, 'week')
       const trend = collectionTrendMap.get(period) ?? {
         collections: 0,
@@ -313,6 +335,7 @@ export async function getAdminAnalytics(
       addQuantity(wardRow, record.waste_quantity, record.quantity_unit)
       wardMap.set(ward, wardRow)
     }
+    workerMap.set(task.worker_id, worker)
   })
   const categoryCounts = new Map<string, number>()
   complaints.forEach((complaint) =>
@@ -321,6 +344,32 @@ export async function getAdminAnalytics(
       (categoryCounts.get(categories.get(complaint.category_id) ?? 'Unknown') ?? 0) + 1,
     ),
   )
+
+  const wardComparison: WardComparisonRow[] = wardList
+    .filter((w) => !parsed.wardId || w.id === parsed.wardId)
+    .map((ward) => {
+      const label = `${ward.ward_number} · ${ward.ward_name}`
+      const wardComplaints = complaints.filter((c) => c.ward_id === ward.id)
+      const wardPending = wardComplaints.filter((c) =>
+        ['submitted', 'verified', 'assigned', 'in_progress'].includes(c.status),
+      ).length
+      const wardResolved = wardComplaints.filter((c) => c.status === 'resolved').length
+      const waste = wardMap.get(label)
+      return {
+        ward: label,
+        wardId: ward.id,
+        totalComplaints: wardComplaints.length,
+        pendingComplaints: wardPending,
+        resolvedComplaints: wardResolved,
+        resolutionRatePercent: wardComplaints.length
+          ? Math.round((wardResolved / wardComplaints.length) * 1000) / 10
+          : null,
+        collections: waste?.collections ?? 0,
+        quantityKg: waste?.quantityKg ?? 0,
+      }
+    })
+    .filter((row) => row.totalComplaints > 0 || row.collections > 0)
+
   return {
     filters: parsed,
     totals: {
@@ -343,6 +392,7 @@ export async function getAdminAnalytics(
       ...value,
     })),
     wardWaste: [...wardMap.entries()].map(([ward, value]) => ({ ward, ...value })),
+    wardComparison,
     categoryDistribution: [...categoryCounts.entries()].map(([category, complaints]) => ({
       category,
       complaints,
@@ -353,6 +403,7 @@ export async function getAdminAnalytics(
       completed: value.completed,
       efficiency: value.assigned ? value.completed / value.assigned : null,
       averageCompletionHours: average(value.completionHours),
+      collectedKg: Math.round(value.collectedKg * 100) / 100,
     })),
     complaintReport,
     collectionReport: tasks.flatMap((task) => {
@@ -369,13 +420,12 @@ export async function getAdminAnalytics(
           ]
         : []
     }),
-    wardReport: [...wardMap.entries()].map(([ward, value]) => ({
-      ward,
-      complaints: complaints.filter(
-        (complaint) => (wards.get(complaint.ward_id) ?? 'Unknown') === ward,
-      ).length,
-      collections: value.collections,
-      quantityKg: value.quantityKg,
+    wardReport: wardComparison.map((row) => ({
+      ward: row.ward,
+      complaints: row.totalComplaints,
+      resolved: row.resolvedComplaints,
+      collections: row.collections,
+      quantityKg: row.quantityKg,
     })),
     categoryReport: [...categoryCounts.entries()].map(([category, complaints]) => ({
       category,

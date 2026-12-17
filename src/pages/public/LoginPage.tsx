@@ -1,22 +1,37 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Eye, EyeOff } from 'lucide-react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ClipboardList,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+  Truck,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
 import { AuthMessage } from '../../components/auth/AuthMessage.tsx'
 import { AuthPageShell } from '../../components/auth/AuthPageShell.tsx'
 import { Button } from '../../components/ui/Button.tsx'
+import { ButtonLink } from '../../components/ui/ButtonLink.tsx'
+import { Card } from '../../components/ui/Card.tsx'
+import { StatusBadge } from '../../components/ui/StatusBadge.tsx'
 import { TextField } from '../../components/ui/TextField.tsx'
 import { useAuth } from '../../context/useAuth.ts'
 import { getFriendlyAuthError } from '../../services/authErrors.ts'
+import { getOwnProfile, signInWithPassword, signOut } from '../../services/authService.ts'
+import { isAdminRole } from '../../types/waste.ts'
 import {
-  getDashboardPath,
-  getOwnProfile,
-  signInWithPassword,
-  signOut,
-} from '../../services/authService.ts'
-import type { UserRole } from '../../types/waste.ts'
+  getPostLoginPath,
+  matchesPortal,
+  PORTAL_CARDS,
+  type LoginPortal,
+} from '../../utils/rbac.ts'
+
+export type { LoginPortal }
 
 const loginSchema = z.object({
   email: z.string().trim().email('Enter a valid email address.').max(320),
@@ -26,22 +41,33 @@ const loginSchema = z.object({
 type LoginValues = z.infer<typeof loginSchema>
 
 interface LoginRouteState {
-  from?: { pathname?: string }
+  from?: { pathname?: string; search?: string }
 }
 
-function getPostLoginPath(pathname: string | undefined, role: UserRole): string {
-  if (pathname?.startsWith(`/${role}/`)) return pathname
-  return getDashboardPath(role)
+const portalIcons: Record<LoginPortal, typeof ShieldCheck> = {
+  admin: ShieldCheck,
+  citizen: ClipboardList,
+  worker: Truck,
 }
 
-export function LoginPage() {
+export function LoginPage({ fixedPortal }: { fixedPortal?: LoginPortal }) {
   const [passwordVisible, setPasswordVisible] = useState(false)
   const [requestError, setRequestError] = useState<string | null>(null)
   const location = useLocation()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const { session, profile, sessionLoading, profileLoading } = useAuth()
   const routeState = location.state as LoginRouteState | null
-  const returnPath = routeState?.from?.pathname
+  const returnFrom = routeState?.from
+
+  const queryPortal = searchParams.get('portal')
+  const activePortal: LoginPortal | null =
+    fixedPortal ??
+    (queryPortal === 'admin' || queryPortal === 'citizen' || queryPortal === 'worker'
+      ? queryPortal
+      : null)
+
+  const currentMeta = activePortal ? PORTAL_CARDS[activePortal] : null
 
   const {
     register,
@@ -54,9 +80,11 @@ export function LoginPage() {
 
   useEffect(() => {
     if (session && profile && !profileLoading && profile.account_status === 'active') {
-      navigate(getPostLoginPath(returnPath, profile.role), { replace: true })
+      if (!activePortal || matchesPortal(activePortal, profile.role)) {
+        navigate(getPostLoginPath(returnFrom, profile.role), { replace: true })
+      }
     }
-  }, [navigate, profile, profileLoading, returnPath, session])
+  }, [activePortal, navigate, profile, profileLoading, returnFrom, session])
 
   const onSubmit = handleSubmit(async (values) => {
     setRequestError(null)
@@ -74,23 +102,141 @@ export function LoginPage() {
         return
       }
 
-      navigate(getPostLoginPath(returnPath, userProfile.role), { replace: true })
+      if (activePortal && !matchesPortal(activePortal, userProfile.role)) {
+        await signOut()
+        const rolePortal = isAdminRole(userProfile.role)
+          ? 'Admin'
+          : userProfile.role === 'worker'
+            ? 'Worker'
+            : 'Citizen'
+        setRequestError(
+          `This account has the ${userProfile.role.replace('_', ' ')} role and must sign in through the ${rolePortal} portal.`,
+        )
+        return
+      }
+
+      navigate(getPostLoginPath(returnFrom, userProfile.role), { replace: true })
     } catch (error) {
       setRequestError(getFriendlyAuthError(error))
     }
   })
 
+  if (!activePortal) {
+    return (
+      <AuthPageShell
+        description="Select your municipal portal below. After authentication, CleanCity automatically redirects you based on your database-verified role and ward permissions."
+        eyebrow="THREE ROLE-VERIFIED LOGIN PORTALS"
+        title="Sign in to CleanCity"
+        wide
+      >
+        <div className="grid gap-5">
+          {returnFrom?.pathname && (
+            <AuthMessage tone="info">
+              {`Sign in through the authorized portal to continue to ${returnFrom.pathname}.`}
+            </AuthMessage>
+          )}
+
+          <div className="grid gap-4 md:grid-cols-3">
+            {(['admin', 'citizen', 'worker'] as const).map((portalKey) => {
+              const card = PORTAL_CARDS[portalKey]
+              const Icon = portalIcons[portalKey]
+              return (
+                <Card
+                  className="bg-abyss/70 hover:border-neon/50 flex flex-col justify-between p-5 transition hover:-translate-y-0.5"
+                  key={portalKey}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="border-neon/25 bg-neon/10 text-neon flex size-11 items-center justify-center rounded-xl border">
+                        <Icon aria-hidden="true" size={20} />
+                      </span>
+                      <StatusBadge tone="success">{card.badge}</StatusBadge>
+                    </div>
+                    <h2 className="font-display text-ink mt-4 text-xl font-semibold">
+                      {card.title}
+                    </h2>
+                    <p className="text-mist mt-2 text-xs leading-6">{card.description}</p>
+                    <ul className="mt-4 grid gap-2">
+                      {card.highlights.map((item) => (
+                        <li
+                          className="text-muted flex items-start gap-2 text-xs leading-5"
+                          key={item}
+                        >
+                          <Check
+                            aria-hidden="true"
+                            className="text-neon mt-0.5 shrink-0"
+                            size={13}
+                          />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="mt-6 grid gap-2">
+                    <ButtonLink
+                      className="w-full"
+                      to={card.path}
+                      trailingIcon={<ArrowRight aria-hidden="true" size={15} />}
+                    >
+                      {card.label}
+                    </ButtonLink>
+                    {portalKey === 'citizen' && (
+                      <ButtonLink className="w-full" to="/register" variant="secondary">
+                        Create citizen account
+                      </ButtonLink>
+                    )}
+                  </div>
+                </Card>
+              )
+            })}
+          </div>
+
+          <p className="text-muted text-center text-xs leading-5">
+            Protected by Supabase Authentication, PostgreSQL Row Level Security (RLS), and
+            server-side role verification.{' '}
+            <Link className="text-neon hover:underline" to="/forgot-password">
+              Reset password
+            </Link>
+          </p>
+        </div>
+      </AuthPageShell>
+    )
+  }
+
   return (
     <AuthPageShell
-      description="Sign in to continue to your secure Public Waste Management workspace."
-      eyebrow="WELCOME BACK"
-      title="Sign in"
+      description={currentMeta!.description}
+      eyebrow={currentMeta!.eyebrow}
+      title={currentMeta!.label}
     >
+      <div className="mb-6 grid grid-cols-3 gap-2">
+        {(['admin', 'citizen', 'worker'] as const).map((portalKey) => {
+          const item = PORTAL_CARDS[portalKey]
+          const Icon = portalIcons[portalKey]
+          const selected = activePortal === portalKey
+          return (
+            <Link
+              className={`flex flex-col items-center gap-1.5 rounded-xl border px-2 py-2.5 text-center text-xs font-semibold transition ${
+                selected
+                  ? 'border-neon bg-neon/10 text-neon shadow-sm'
+                  : 'border-line bg-abyss text-mist hover:border-line-bright hover:text-ink'
+              }`}
+              key={portalKey}
+              to={item.path}
+            >
+              <Icon aria-hidden="true" size={16} />
+              <span>{item.label}</span>
+            </Link>
+          )
+        })}
+      </div>
+
       <form className="grid gap-5" noValidate onSubmit={onSubmit}>
-        {returnPath && (
+        {currentMeta && <AuthMessage tone="info">{currentMeta.notice}</AuthMessage>}
+        {returnFrom?.pathname && (
           <AuthMessage tone="info">
-            Sign in to continue to the requested page. Your previous session may have
-            expired.
+            {`Sign in to continue to the requested page (${returnFrom.pathname}).`}
           </AuthMessage>
         )}
         {requestError && <AuthMessage>{requestError}</AuthMessage>}
@@ -117,7 +263,7 @@ export function LoginPage() {
             />
             <button
               aria-label={passwordVisible ? 'Hide password' : 'Show password'}
-              className="text-muted absolute top-9 right-3 flex size-7 items-center justify-center hover:text-white"
+              className="text-muted hover:text-ink absolute top-9 right-3 flex size-7 items-center justify-center"
               onClick={() => setPasswordVisible((visible) => !visible)}
               type="button"
             >
@@ -128,25 +274,36 @@ export function LoginPage() {
               )}
             </button>
           </div>
-          <Link
-            className="text-neon w-fit text-xs font-medium hover:text-white"
-            to="/forgot-password"
-          >
-            Forgot password?
-          </Link>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <Link
+              className="text-neon hover:text-ink w-fit font-medium"
+              to="/forgot-password"
+            >
+              Forgot password?
+            </Link>
+            <Link
+              className="text-muted hover:text-ink inline-flex items-center gap-1"
+              to="/login"
+            >
+              <ArrowLeft aria-hidden="true" size={12} />
+              All portal cards
+            </Link>
+          </div>
         </div>
         <Button className="w-full" loading={isSubmitting} type="submit">
-          Sign in
+          Sign in via {currentMeta!.label}
         </Button>
         <p className="text-muted text-center text-xs leading-5">
-          Your authenticated session is securely persisted on this device.
+          Authentication and ward permissions are verified server-side by Supabase RLS.
         </p>
-        <p className="text-mist text-center text-sm">
-          New to CleanCity?{' '}
-          <Link className="text-neon font-medium hover:text-white" to="/register">
-            Create a citizen account
-          </Link>
-        </p>
+        {activePortal === 'citizen' && (
+          <p className="text-mist text-center text-sm">
+            New resident?{' '}
+            <Link className="text-neon hover:text-ink font-medium" to="/register">
+              Create a citizen account
+            </Link>
+          </p>
+        )}
       </form>
       {sessionLoading || profileLoading ? (
         <span className="sr-only">Checking your current session</span>

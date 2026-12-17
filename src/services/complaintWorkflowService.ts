@@ -9,11 +9,13 @@ import { invokeBackendFunction } from './backendFunctions.ts'
 
 export const workflowStatuses = [
   'submitted',
+  'under_review',
   'verified',
   'assigned',
   'in_progress',
   'resolved',
   'rejected',
+  'reopened',
   'cancelled',
 ] as const
 
@@ -42,10 +44,25 @@ export interface AdminComplaintRow {
   description: string
   latitude: number | null
   longitude: number | null
+  location_accuracy_m: number | null
   address: string | null
   priority: ComplaintPriority
   status: WorkflowStatus
   rejection_reason: string | null
+  ward_match_method: string
+  ward_verified: boolean
+  ai_suggested_category: string | null
+  ai_confidence: number | null
+  duplicate_of_complaint_id: string | null
+  qr_bin_id: string | null
+  incident_at: string | null
+  under_review_at: string | null
+  verified_at: string | null
+  assigned_at: string | null
+  started_at: string | null
+  resolved_at: string | null
+  reopened_at: string | null
+  due_at: string | null
   created_at: string
   updated_at: string
   citizen_name: string
@@ -62,6 +79,7 @@ export interface AdminLookups {
     id: string
     employee_number: string
     full_name: string
+    ward_id: string | null
     availability_status: 'available' | 'unavailable' | 'on_leave'
   }>
 }
@@ -123,14 +141,20 @@ export interface WorkerTaskRow {
   assigned_at: string
   started_at: string | null
   completed_at: string | null
+  due_at: string | null
   complaint_number: string
   complaint_title: string
   priority: ComplaintPriority
   complaint_status: WorkflowStatus
   category_name: string
+  ward_id: string
   ward_number: number
   ward_name: string
   address: string | null
+  latitude: number | null
+  longitude: number | null
+  location_accuracy_m: number | null
+  created_at: string
 }
 
 export interface WorkerTaskDetail {
@@ -138,11 +162,48 @@ export interface WorkerTaskDetail {
   description: string
   latitude: number | null
   longitude: number | null
+  locationAccuracyM: number | null
   statusHistory: WorkflowHistoryEntry[]
   assignmentHistory: AssignmentHistoryEntry[]
   images: EvidenceImage[]
   collectionEvidence: CollectionEvidence[]
   evidenceWarnings: number
+}
+
+export interface WorkerSelfInfo {
+  workerId: string
+  employeeNumber: string
+  availabilityStatus: 'available' | 'unavailable' | 'on_leave'
+  wardId: string | null
+  wardNumber: number | null
+  wardName: string | null
+  wardCode: string | null
+  wardDescription: string | null
+  isSharingEnabled: boolean
+  latitude: number | null
+  longitude: number | null
+  accuracyMeters: number | null
+  lastUpdatedAt: string | null
+  assignedTaskCount: number
+  completedTaskCount: number
+  totalTaskCount: number
+}
+
+export interface WorkerScheduleRow {
+  id: string
+  wardId: string
+  wardNumber: number
+  wardName: string
+  categoryName: string
+  scheduledDate: string
+  scheduledTime: string
+  status: 'scheduled' | 'completed' | 'cancelled'
+  vehicleNumber: string | null
+  routeNotes: string | null
+  collectionArea: string | null
+  taskDeadline: string | null
+  latitude: number | null
+  longitude: number | null
 }
 
 interface WorkerCompletionInput {
@@ -167,10 +228,25 @@ const complaintSchema = z.object({
   description: z.string(),
   latitude: z.number().nullable(),
   longitude: z.number().nullable(),
+  location_accuracy_m: z.number().nullable().optional().default(null),
   address: z.string().nullable(),
   priority: prioritySchema,
   status: workflowStatusSchema,
   rejection_reason: z.string().nullable(),
+  ward_match_method: z.string().optional().default('profile_default'),
+  ward_verified: z.boolean().optional().default(false),
+  ai_suggested_category: z.string().nullable().optional().default(null),
+  ai_confidence: z.coerce.number().nullable().optional().default(null),
+  duplicate_of_complaint_id: uuidSchema.nullable().optional().default(null),
+  qr_bin_id: uuidSchema.nullable().optional().default(null),
+  incident_at: z.string().nullable().optional().default(null),
+  under_review_at: z.string().nullable().optional().default(null),
+  verified_at: z.string().nullable().optional().default(null),
+  assigned_at: z.string().nullable().optional().default(null),
+  started_at: z.string().nullable().optional().default(null),
+  resolved_at: z.string().nullable().optional().default(null),
+  reopened_at: z.string().nullable().optional().default(null),
+  due_at: z.string().nullable().optional().default(null),
   created_at: z.string(),
   updated_at: z.string(),
 })
@@ -179,11 +255,14 @@ const wardSchema = z.object({
   id: uuidSchema,
   ward_number: z.number().int().positive(),
   ward_name: z.string(),
+  ward_code: z.string().nullable().optional().default(null),
+  description: z.string().nullable().optional().default(null),
 })
 const workerSchema = z.object({
   id: uuidSchema,
   profile_id: uuidSchema,
   employee_number: z.string(),
+  ward_id: uuidSchema.nullable().optional().default(null),
   availability_status: z.enum(['available', 'unavailable', 'on_leave']),
 })
 const profileSchema = z.object({
@@ -200,6 +279,7 @@ const taskSchema = z.object({
   assigned_at: z.string(),
   started_at: z.string().nullable(),
   completed_at: z.string().nullable(),
+  due_at: z.string().nullable().optional().default(null),
 })
 const historySchema = z.object({
   id: uuidSchema,
@@ -235,7 +315,7 @@ const recordSchema = z.object({
 })
 
 const complaintFields =
-  'id, complaint_number, citizen_id, category_id, ward_id, title, description, latitude, longitude, address, priority, status, rejection_reason, created_at, updated_at'
+  'id, complaint_number, citizen_id, category_id, ward_id, title, description, latitude, longitude, location_accuracy_m, address, priority, status, rejection_reason, ward_match_method, ward_verified, ai_suggested_category, ai_confidence, duplicate_of_complaint_id, qr_bin_id, incident_at, under_review_at, verified_at, assigned_at, started_at, resolved_at, reopened_at, due_at, created_at, updated_at'
 const evidenceMimeTypes = new Set([
   'image/jpeg',
   'image/png',
@@ -366,7 +446,7 @@ export async function getAdminLookups(): Promise<AdminLookups> {
     client.from('wards').select('id, ward_number, ward_name').order('ward_number'),
     client
       .from('workers')
-      .select('id, profile_id, employee_number, availability_status')
+      .select('id, profile_id, employee_number, ward_id, availability_status')
       .order('employee_number'),
   ])
   for (const result of [categoriesResult, wardsResult, workersResult]) {
@@ -398,6 +478,7 @@ export async function getAdminLookups(): Promise<AdminLookups> {
         employee_number: worker.employee_number,
         full_name:
           profilesById.get(worker.profile_id)?.full_name ?? worker.employee_number,
+        ward_id: worker.ward_id,
         availability_status: worker.availability_status,
       })),
   }
@@ -449,16 +530,50 @@ export async function searchAdminWorkerCandidates(
 export async function provisionAdminWorker(
   profileId: string,
   employeeNumber: string,
+  wardId?: string | null,
 ): Promise<void> {
   const parsed = z
     .object({
       profileId: uuidSchema,
       employeeNumber: z.string().trim().min(1).max(64),
+      wardId: uuidSchema.nullable().optional(),
     })
-    .parse({ profileId, employeeNumber })
+    .parse({ profileId, employeeNumber, wardId: wardId || null })
   const { error } = await getSupabaseClient().rpc('pwm_admin_provision_worker', {
     target_profile_id: parsed.profileId,
     target_employee_number: parsed.employeeNumber,
+    target_ward_id: parsed.wardId ?? null,
+  })
+  assertNoError(error)
+}
+
+export async function assignWorkerWard(
+  workerId: string,
+  wardId: string | null,
+): Promise<void> {
+  const { error } = await getSupabaseClient().rpc('pwm_admin_assign_worker_ward', {
+    target_worker_id: uuidSchema.parse(workerId),
+    target_ward_id: wardId ? uuidSchema.parse(wardId) : null,
+  })
+  assertNoError(error)
+}
+
+export async function verifyComplaintWard(input: {
+  complaintId: string
+  wardId: string
+  note?: string
+}): Promise<void> {
+  const parsed = z
+    .object({
+      complaintId: uuidSchema,
+      wardId: uuidSchema,
+      note: z.string().max(1000).optional(),
+    })
+    .parse(input)
+  const { error } = await getSupabaseClient().rpc('pwm_admin_update_complaint_ward', {
+    target_complaint_id: parsed.complaintId,
+    target_ward_id: parsed.wardId,
+    verification_note: parsed.note?.trim() || null,
   })
   assertNoError(error)
 }
@@ -569,7 +684,7 @@ async function loadAdminDetail(
       client
         .from('collection_tasks')
         .select(
-          'id, complaint_id, worker_id, task_status, assigned_at, started_at, completed_at',
+          'id, complaint_id, worker_id, task_status, assigned_at, started_at, completed_at, due_at',
         )
         .eq('complaint_id', complaint.id)
         .order('assigned_at', { ascending: true }),
@@ -706,6 +821,23 @@ export async function getAdminComplaintDetail(
   return loadAdminDetail(complaintSchema.parse(data))
 }
 
+export async function markComplaintUnderReview(
+  complaintId: string,
+  reason?: string,
+): Promise<void> {
+  const parsed = z
+    .object({
+      complaintId: uuidSchema,
+      reason: z.string().max(1000).optional(),
+    })
+    .parse({ complaintId, reason })
+  await invokeBackendFunction('update-complaint-status', {
+    complaintId: parsed.complaintId,
+    status: 'under_review',
+    reason: parsed.reason?.trim() ?? '',
+  })
+}
+
 export async function reviewAdminComplaint(input: {
   complaintId: string
   approve: boolean
@@ -732,20 +864,88 @@ export async function assignAdminComplaint(input: {
   complaintId: string
   workerId: string
   reason: string
+  dueAt?: string | null
 }): Promise<string> {
   const parsed = z
     .object({
       complaintId: uuidSchema,
       workerId: uuidSchema,
       reason: z.string().max(1000),
+      dueAt: z.string().nullable().optional(),
     })
     .parse(input)
   const data = await invokeBackendFunction<{ taskId: string }>('assign-worker', {
     complaintId: parsed.complaintId,
     workerId: parsed.workerId,
     reason: parsed.reason.trim(),
+    dueAt: parsed.dueAt ? new Date(parsed.dueAt).toISOString() : null,
   })
   return uuidSchema.parse(data.taskId)
+}
+
+export async function reassignAdminComplaint(input: {
+  complaintId: string
+  workerId: string
+  reason: string
+  dueAt?: string | null
+}): Promise<string> {
+  const parsed = z
+    .object({
+      complaintId: uuidSchema,
+      workerId: uuidSchema,
+      reason: z.string().trim().min(1, 'Enter a reason for reassignment.').max(1000),
+      dueAt: z.string().nullable().optional(),
+    })
+    .parse(input)
+  const data = await invokeBackendFunction<{ taskId: string }>('assign-worker', {
+    complaintId: parsed.complaintId,
+    workerId: parsed.workerId,
+    reason: parsed.reason,
+    dueAt: parsed.dueAt ? new Date(parsed.dueAt).toISOString() : null,
+    reassign: true,
+  })
+  return uuidSchema.parse(data.taskId)
+}
+
+export async function setAdminComplaintDeadline(input: {
+  complaintId: string
+  dueAt: string | null
+  note?: string
+}): Promise<void> {
+  const parsed = z
+    .object({
+      complaintId: uuidSchema,
+      dueAt: z.string().nullable(),
+      note: z.string().max(500).optional(),
+    })
+    .parse(input)
+  const { error } = await getSupabaseClient().rpc('pwm_admin_set_complaint_deadline', {
+    target_complaint_id: parsed.complaintId,
+    target_due_at: parsed.dueAt ? new Date(parsed.dueAt).toISOString() : null,
+    deadline_note: parsed.note?.trim() || null,
+  })
+  assertNoError(error)
+}
+
+export async function reopenComplaintAsAdmin(
+  complaintId: string,
+  reason: string,
+): Promise<void> {
+  const parsed = z
+    .object({
+      complaintId: uuidSchema,
+      reason: z
+        .string()
+        .trim()
+        .min(3, 'Enter a reason to reopen this complaint.')
+        .max(1000),
+    })
+    .parse({ complaintId, reason })
+  await invokeBackendFunction('update-complaint-status', {
+    complaintId: parsed.complaintId,
+    status: 'reopened',
+    reason: parsed.reason,
+  })
 }
 
 export async function cancelAdminAssignment(
@@ -818,7 +1018,7 @@ export async function listWorkerTasks(
   let taskQuery = client
     .from('collection_tasks')
     .select(
-      'id, complaint_id, worker_id, task_status, assigned_at, started_at, completed_at',
+      'id, complaint_id, worker_id, task_status, assigned_at, started_at, completed_at, due_at',
       { count: 'exact' },
     )
     .eq('worker_id', worker.id)
@@ -862,13 +1062,108 @@ export async function listWorkerTasks(
         priority: complaint.priority,
         complaint_status: complaint.status,
         category_name: categories.get(complaint.category_id) ?? 'Unavailable category',
+        ward_id: complaint.ward_id,
         ward_number: ward.ward_number,
         ward_name: ward.ward_name,
         address: complaint.address,
+        latitude: complaint.latitude,
+        longitude: complaint.longitude,
+        location_accuracy_m: complaint.location_accuracy_m,
+        created_at: complaint.created_at,
       }
     }),
     total: count,
   }
+}
+
+export async function listWorkerSchedules(
+  userId: string,
+  scheduledDate: string,
+): Promise<WorkerScheduleRow[]> {
+  const profileId = uuidSchema.parse(userId)
+  const date = z.string().date().parse(scheduledDate)
+  const client = getSupabaseClient()
+  const { data: workerData, error: workerError } = await client
+    .from('workers')
+    .select('id')
+    .eq('profile_id', profileId)
+    .maybeSingle()
+  assertNoError(workerError)
+  if (!workerData) throw new Error('Your worker account is not provisioned.')
+
+  const { data, error } = await client
+    .from('collection_schedules')
+    .select(
+      'id, ward_id, category_id, scheduled_date, scheduled_time, schedule_status, vehicle_number, route_notes, collection_area, task_deadline, latitude, longitude',
+    )
+    .eq('assigned_worker_id', workerData.id)
+    .eq('scheduled_date', date)
+    .order('scheduled_time', { ascending: true })
+  assertNoError(error)
+  const rows = z
+    .array(
+      z.object({
+        id: uuidSchema,
+        ward_id: uuidSchema,
+        category_id: uuidSchema,
+        scheduled_date: z.string(),
+        scheduled_time: z.string(),
+        schedule_status: z.enum(['scheduled', 'completed', 'cancelled']),
+        vehicle_number: z.string().nullable(),
+        route_notes: z.string().nullable(),
+        collection_area: z.string().nullable(),
+        task_deadline: z.string().nullable(),
+        latitude: z.number().nullable(),
+        longitude: z.number().nullable(),
+      }),
+    )
+    .parse(data)
+  if (!rows.length) return []
+
+  const [wardsResult, categoriesResult] = await Promise.all([
+    client
+      .from('wards')
+      .select('id, ward_number, ward_name')
+      .in('id', [...new Set(rows.map((row) => row.ward_id))]),
+    client
+      .from('waste_categories')
+      .select('id, name')
+      .in('id', [...new Set(rows.map((row) => row.category_id))]),
+  ])
+  assertNoError(wardsResult.error)
+  assertNoError(categoriesResult.error)
+  const wards = new Map(
+    z
+      .array(z.object({ id: uuidSchema, ward_number: z.number(), ward_name: z.string() }))
+      .parse(wardsResult.data)
+      .map((row) => [row.id, row]),
+  )
+  const categories = new Map(
+    z
+      .array(z.object({ id: uuidSchema, name: z.string() }))
+      .parse(categoriesResult.data)
+      .map((row) => [row.id, row.name]),
+  )
+  return rows.map((row) => {
+    const ward = wards.get(row.ward_id)
+    if (!ward) throw new Error('A schedule is missing its ward information.')
+    return {
+      id: row.id,
+      wardId: row.ward_id,
+      wardNumber: ward.ward_number,
+      wardName: ward.ward_name,
+      categoryName: categories.get(row.category_id) ?? 'Waste collection',
+      scheduledDate: row.scheduled_date,
+      scheduledTime: row.scheduled_time,
+      status: row.schedule_status,
+      vehicleNumber: row.vehicle_number,
+      routeNotes: row.route_notes,
+      collectionArea: row.collection_area,
+      taskDeadline: row.task_deadline,
+      latitude: row.latitude,
+      longitude: row.longitude,
+    }
+  })
 }
 
 export async function getWorkerTaskDetail(
@@ -892,7 +1187,7 @@ export async function getWorkerTaskDetail(
   const { data: taskData, error: taskError } = await client
     .from('collection_tasks')
     .select(
-      'id, complaint_id, worker_id, task_status, assigned_at, started_at, completed_at',
+      'id, complaint_id, worker_id, task_status, assigned_at, started_at, completed_at, due_at',
     )
     .eq('id', id)
     .eq('worker_id', worker.id)
@@ -969,13 +1264,19 @@ export async function getWorkerTaskDetail(
       category_name:
         lookup.categories.find((row) => row.id === complaint.category_id)?.name ??
         'Unavailable category',
+      ward_id: complaint.ward_id,
       ward_number: ward.ward_number,
       ward_name: ward.ward_name,
       address: complaint.address,
+      latitude: complaint.latitude,
+      longitude: complaint.longitude,
+      location_accuracy_m: complaint.location_accuracy_m,
+      created_at: complaint.created_at,
     },
     description: complaint.description,
     latitude: complaint.latitude,
     longitude: complaint.longitude,
+    locationAccuracyM: complaint.location_accuracy_m,
     statusHistory: statusHistory.map((event) => ({
       ...event,
       actor_name: !event.changed_by
@@ -1042,6 +1343,100 @@ async function uploadWorkerEvidence(
     .upload(path, file, { contentType: file.type, upsert: false })
   assertNoError(error)
   return path
+}
+
+export async function getWorkerSelfInfo(userId: string): Promise<WorkerSelfInfo> {
+  const profileId = uuidSchema.parse(userId)
+  const client = getSupabaseClient()
+  const { data: workerData, error: workerError } = await client
+    .from('workers')
+    .select('id, profile_id, employee_number, ward_id, availability_status')
+    .eq('profile_id', profileId)
+    .maybeSingle()
+  assertNoError(workerError)
+  if (!workerData) {
+    throw new Error('Your worker account is not provisioned. Contact an administrator.')
+  }
+  const worker = workerSchema.parse(workerData)
+
+  const [wardRes, locationRes, tasksRes] = await Promise.all([
+    worker.ward_id
+      ? client
+          .from('wards')
+          .select('id, ward_number, ward_name, ward_code, description')
+          .eq('id', worker.ward_id)
+          .maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    client
+      .from('worker_locations')
+      .select('is_sharing_enabled, latitude, longitude, accuracy_meters, last_updated_at')
+      .eq('worker_id', worker.id)
+      .maybeSingle(),
+    client.from('collection_tasks').select('task_status').eq('worker_id', worker.id),
+  ])
+  assertNoError(wardRes.error)
+  assertNoError(locationRes.error)
+  assertNoError(tasksRes.error)
+
+  const ward = wardRes.data ? wardSchema.parse(wardRes.data) : null
+  const loc = locationRes.data
+    ? z
+        .object({
+          is_sharing_enabled: z.boolean(),
+          latitude: z.number().nullable(),
+          longitude: z.number().nullable(),
+          accuracy_meters: z.number().nullable(),
+          last_updated_at: z.string().nullable(),
+        })
+        .parse(locationRes.data)
+    : null
+  const workerTasks = z
+    .array(z.object({ task_status: z.string() }))
+    .parse(tasksRes.data ?? [])
+  const assignedTaskCount = workerTasks.filter(
+    (task) => task.task_status === 'assigned' || task.task_status === 'in_progress',
+  ).length
+  const completedTaskCount = workerTasks.filter(
+    (task) => task.task_status === 'completed',
+  ).length
+
+  return {
+    workerId: worker.id,
+    employeeNumber: worker.employee_number,
+    availabilityStatus: worker.availability_status,
+    wardId: worker.ward_id,
+    wardNumber: ward?.ward_number ?? null,
+    wardName: ward?.ward_name ?? null,
+    wardCode: ward?.ward_code ?? null,
+    wardDescription: ward?.description ?? null,
+    isSharingEnabled: loc?.is_sharing_enabled ?? false,
+    latitude: loc?.latitude ?? null,
+    longitude: loc?.longitude ?? null,
+    accuracyMeters: loc?.accuracy_meters ?? null,
+    lastUpdatedAt: loc?.last_updated_at ?? null,
+    assignedTaskCount,
+    completedTaskCount,
+    totalTaskCount: workerTasks.length,
+  }
+}
+
+export async function updateWorkerConsentLocation(input: {
+  sharingEnabled: boolean
+  latitude?: number | null
+  longitude?: number | null
+  accuracyMeters?: number | null
+  heading?: number | null
+  speedMps?: number | null
+}): Promise<void> {
+  const { error } = await getSupabaseClient().rpc('pwm_worker_update_location', {
+    sharing_enabled: input.sharingEnabled,
+    lat: input.latitude ?? null,
+    lng: input.longitude ?? null,
+    accuracy_m: input.accuracyMeters ?? null,
+    heading_deg: input.heading ?? null,
+    speed_val: input.speedMps ?? null,
+  })
+  assertNoError(error)
 }
 
 export async function startWorkerTask(taskId: string): Promise<void> {

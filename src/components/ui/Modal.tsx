@@ -104,10 +104,7 @@ export function Modal({ open, title, description, children, onClose }: ModalProp
           >
             <div className="flex items-start justify-between gap-5">
               <div>
-                <h2
-                  className="font-display text-xl font-semibold text-white"
-                  id={titleId}
-                >
+                <h2 className="font-display text-ink text-xl font-semibold" id={titleId}>
                   {title}
                 </h2>
                 {description && (
@@ -118,7 +115,7 @@ export function Modal({ open, title, description, children, onClose }: ModalProp
               </div>
               <button
                 aria-label="Close dialog"
-                className="border-line text-mist rounded-lg border p-2 transition hover:bg-white/5 hover:text-white"
+                className="border-line text-mist hover:bg-panel-soft hover:text-ink rounded-lg border p-2 transition"
                 onClick={onClose}
                 type="button"
               >

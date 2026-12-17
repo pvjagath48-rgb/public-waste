@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import type { UserRole } from '../../types/waste.ts'
 import { useAuth } from '../../context/useAuth.ts'
-import { getDashboardPath } from '../../services/authService.ts'
+import { evaluateRouteAccess } from '../../utils/rbac.ts'
 import { Button } from '../ui/Button.tsx'
 import { ButtonLink } from '../ui/ButtonLink.tsx'
 import { LoadingState } from '../ui/Spinner.tsx'
@@ -28,8 +28,8 @@ export function RequireRole({ roles, children }: RequireRoleProps) {
 
   if (sessionError) {
     return (
-      <section className="mx-auto grid min-h-[50vh] max-w-xl content-center text-center">
-        <h1 className="font-display text-2xl font-semibold text-white">
+      <section className="mx-auto grid min-h-[50vh] max-w-xl content-center px-4 text-center">
+        <h1 className="font-display text-ink text-2xl font-semibold">
           Authentication is unavailable
         </h1>
         <p className="text-mist mt-3 text-sm leading-6">{sessionError}</p>
@@ -40,16 +40,14 @@ export function RequireRole({ roles, children }: RequireRoleProps) {
     )
   }
 
-  if (!session) {
-    return <Navigate replace state={{ from: location }} to="/login" />
+  if (session && profileLoading) {
+    return <LoadingState label="Checking your account access" />
   }
-
-  if (profileLoading) return <LoadingState label="Checking your account access" />
 
   if (profileError) {
     return (
-      <section className="mx-auto grid min-h-[50vh] max-w-xl content-center text-center">
-        <h1 className="font-display text-2xl font-semibold text-white">
+      <section className="mx-auto grid min-h-[50vh] max-w-xl content-center px-4 text-center">
+        <h1 className="font-display text-ink text-2xl font-semibold">
           We could not verify your account
         </h1>
         <p className="text-mist mt-3 text-sm leading-6">{profileError}</p>
@@ -60,28 +58,33 @@ export function RequireRole({ roles, children }: RequireRoleProps) {
     )
   }
 
-  if (!profile) {
-    return <Navigate replace to="/login" />
-  }
+  const decision = evaluateRouteAccess({
+    allowedRoles: roles,
+    sessionPresent: Boolean(session),
+    profile,
+    pathname: location.pathname,
+  })
 
-  if (profile.account_status !== 'active') {
-    return (
-      <section className="mx-auto grid min-h-[50vh] max-w-xl content-center text-center">
-        <h1 className="font-display text-2xl font-semibold text-white">
-          Account access is paused
-        </h1>
-        <p className="text-mist mt-3 text-sm leading-6">
-          Your account is not active. Contact a system administrator for help.
-        </p>
-        <ButtonLink className="mx-auto mt-6" to="/">
-          Return home
-        </ButtonLink>
-      </section>
-    )
-  }
-
-  if (!roles.includes(profile.role)) {
-    return <Navigate replace to={getDashboardPath(profile.role)} />
+  if (!decision.allowed) {
+    if (decision.reason === 'unauthenticated' && decision.redirectTo) {
+      return <Navigate replace state={{ from: location }} to={decision.redirectTo} />
+    }
+    if (decision.reason === 'inactive') {
+      return (
+        <section className="mx-auto grid min-h-[50vh] max-w-xl content-center px-4 text-center">
+          <h1 className="font-display text-ink text-2xl font-semibold">
+            Account access is paused
+          </h1>
+          <p className="text-mist mt-3 text-sm leading-6">
+            Your account is not active. Contact a system administrator for help.
+          </p>
+          <ButtonLink className="mx-auto mt-6" to="/">
+            Return home
+          </ButtonLink>
+        </section>
+      )
+    }
+    return <Navigate replace to={decision.redirectTo ?? '/login'} />
   }
 
   return children

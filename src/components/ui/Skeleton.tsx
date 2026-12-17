@@ -7,7 +7,7 @@ export function Skeleton({ className = '', label = 'Loading' }: SkeletonProps) {
   return (
     <div
       aria-label={label}
-      className={`animate-pulse rounded-lg bg-white/[0.06] motion-reduce:animate-none ${className}`}
+      className={`bg-panel-soft animate-pulse rounded-lg motion-reduce:animate-none ${className}`}
       role="status"
     />
   )

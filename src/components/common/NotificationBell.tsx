@@ -2,9 +2,12 @@ import { Bell, CheckCheck, Clock3 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import {
   listCitizenNotifications,
+  getNotificationPreferences,
   markAllCitizenNotificationsRead,
   markCitizenNotificationRead,
   subscribeToUserNotifications,
+  updateNotificationPreferences,
+  type NotificationPreferences,
   type CitizenNotification,
 } from '../../services/citizenService.ts'
 import { getFriendlyAuthError } from '../../services/authErrors.ts'
@@ -18,6 +21,8 @@ export function NotificationBell({ userId }: { userId: string }) {
   const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [preferences, setPreferences] = useState<NotificationPreferences | null>(null)
+  const [showPreferences, setShowPreferences] = useState(false)
   const unread = notifications.filter((notification) => !notification.is_read).length
 
   useEffect(() => {
@@ -36,6 +41,11 @@ export function NotificationBell({ userId }: { userId: string }) {
       active = false
     }
   }, [revision, userId])
+  useEffect(() => {
+    void getNotificationPreferences(userId)
+      .then(setPreferences)
+      .catch((requestError: unknown) => setError(getFriendlyAuthError(requestError)))
+  }, [userId])
   useEffect(
     () => subscribeToUserNotifications(userId, () => setRevision((value) => value + 1)),
     [userId],
@@ -88,7 +98,7 @@ export function NotificationBell({ userId }: { userId: string }) {
       >
         <Bell aria-hidden="true" size={18} />
         {unread > 0 && (
-          <span className="bg-neon text-abyss absolute -top-1 -right-1 flex min-w-5 items-center justify-center rounded-full px-1 text-[0.62rem] font-bold">
+          <span className="bg-neon text-void absolute -top-1 -right-1 flex min-w-5 items-center justify-center rounded-full px-1 text-[0.62rem] font-bold">
             {unread > 99 ? '99+' : unread}
           </span>
         )}
@@ -100,7 +110,7 @@ export function NotificationBell({ userId }: { userId: string }) {
         >
           <div className="flex items-center justify-between gap-3 px-2 py-1">
             <div>
-              <p className="font-semibold text-white">Notifications</p>
+              <p className="text-ink font-semibold">Notifications</p>
               <p className="text-muted text-xs">{unread} unread</p>
             </div>
             <Button
@@ -129,6 +139,41 @@ export function NotificationBell({ userId }: { userId: string }) {
               Unread
             </button>
           </div>
+          <button
+            className="text-neon px-2 pt-3 text-left text-xs font-semibold"
+            onClick={() => setShowPreferences((value) => !value)}
+            type="button"
+          >
+            {showPreferences ? 'Hide preferences' : 'Notification preferences'}
+          </button>
+          {showPreferences && preferences && (
+            <div className="border-line mt-2 grid gap-2 border-y px-2 py-3">
+              {(
+                [
+                  ['complaint_updates', 'Complaint updates'],
+                  ['task_assignments', 'Task assignments'],
+                  ['schedule_updates', 'Schedule updates'],
+                  ['system_alerts', 'System alerts'],
+                ] as const
+              ).map(([key, label]) => (
+                <label className="text-mist flex items-center gap-2 text-xs" key={key}>
+                  <input
+                    checked={preferences[key]}
+                    onChange={(event) => {
+                      const next = { ...preferences, [key]: event.currentTarget.checked }
+                      setPreferences(next)
+                      void updateNotificationPreferences(next).catch(
+                        (requestError: unknown) =>
+                          setError(getFriendlyAuthError(requestError)),
+                      )
+                    }}
+                    type="checkbox"
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          )}
           {error && <p className="text-danger px-2 pt-3 text-xs">{error}</p>}
           <div className="mt-2 max-h-96 overflow-y-auto">
             {visible.length ? (
@@ -140,7 +185,7 @@ export function NotificationBell({ userId }: { userId: string }) {
                   <div className="flex items-start gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <p className="text-sm font-semibold text-white">
+                        <p className="text-ink text-sm font-semibold">
                           {notification.title}
                         </p>
                         {!notification.is_read && (

@@ -31,7 +31,7 @@ export function TextField({
       <input
         aria-describedby={hint || error ? descriptionId : undefined}
         aria-invalid={Boolean(error)}
-        className={`bg-abyss placeholder:text-muted focus:border-neon/60 focus:ring-neon/8 min-h-11 w-full rounded-xl border px-3.5 text-sm text-white transition outline-none focus:ring-4 disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`bg-abyss placeholder:text-muted focus:border-neon/60 focus:ring-neon/8 text-ink min-h-11 w-full rounded-xl border px-3.5 text-sm transition outline-none focus:ring-4 disabled:cursor-not-allowed disabled:opacity-50 ${
           error ? 'border-danger/60' : 'border-line'
         } ${className}`}
         id={inputId}

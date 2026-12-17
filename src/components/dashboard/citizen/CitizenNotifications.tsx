@@ -2,9 +2,12 @@ import { Bell, Check, Clock3 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import {
   listCitizenNotifications,
+  getNotificationPreferences,
   markAllCitizenNotificationsRead,
   markCitizenNotificationRead,
   subscribeToUserNotifications,
+  updateNotificationPreferences,
+  type NotificationPreferences,
   type CitizenNotification,
 } from '../../../services/citizenService.ts'
 import { getFriendlyAuthError } from '../../../services/authErrors.ts'
@@ -34,13 +37,19 @@ export function CitizenNotifications({
   const [markingId, setMarkingId] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const [filter, setFilter] = useState<'all' | 'unread'>('all')
+  const [preferences, setPreferences] = useState<NotificationPreferences | null>(null)
+  const [savingPreferences, setSavingPreferences] = useState(false)
 
   useEffect(() => {
     let active = true
-    void listCitizenNotifications(userId)
-      .then((notifications) => {
+    void Promise.all([
+      listCitizenNotifications(userId),
+      getNotificationPreferences(userId),
+    ])
+      .then(([notifications, loadedPreferences]) => {
         if (!active) return
         setLoadState({ notifications, error: null })
+        setPreferences(loadedPreferences)
         onUnreadCountChange(
           notifications.filter((notification) => !notification.is_read).length,
         )
@@ -115,6 +124,18 @@ export function CitizenNotifications({
     }
   }
 
+  async function savePreferences(next: NotificationPreferences) {
+    setSavingPreferences(true)
+    setRequestError(null)
+    try {
+      setPreferences(await updateNotificationPreferences(next))
+    } catch (error) {
+      setRequestError(getFriendlyAuthError(error))
+    } finally {
+      setSavingPreferences(false)
+    }
+  }
+
   if (!loadState) {
     return (
       <Card aria-busy="true">
@@ -136,6 +157,47 @@ export function CitizenNotifications({
   return (
     <div className="grid gap-4">
       {requestError && <ErrorState description={requestError} />}
+      {preferences && (
+        <Card>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-ink font-semibold">Notification preferences</h2>
+              <p className="text-muted mt-1 text-xs">
+                Choose which updates appear in your notification center.
+              </p>
+            </div>
+            {savingPreferences && <span className="text-muted text-xs">Saving…</span>}
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {(
+              [
+                ['complaint_updates', 'Complaint updates'],
+                ['task_assignments', 'Worker/task assignments'],
+                ['schedule_updates', 'Collection schedule updates'],
+                ['system_alerts', 'System alerts'],
+              ] as const
+            ).map(([key, label]) => (
+              <label
+                className="border-line flex items-center gap-3 rounded-xl border p-3 text-sm"
+                key={key}
+              >
+                <input
+                  checked={preferences[key]}
+                  disabled={savingPreferences}
+                  onChange={(event) =>
+                    void savePreferences({
+                      ...preferences,
+                      [key]: event.currentTarget.checked,
+                    })
+                  }
+                  type="checkbox"
+                />
+                <span className="text-mist">{label}</span>
+              </label>
+            ))}
+          </div>
+        </Card>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-2">
           <Button
@@ -187,7 +249,7 @@ export function CitizenNotifications({
             </span>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-semibold text-white">{notification.title}</h3>
+                <h3 className="text-ink text-sm font-semibold">{notification.title}</h3>
                 {!notification.is_read && <StatusBadge tone="info">New</StatusBadge>}
               </div>
               <p className="text-mist mt-2 text-sm leading-6">{notification.message}</p>

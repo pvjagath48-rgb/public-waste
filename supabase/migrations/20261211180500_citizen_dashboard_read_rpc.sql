@@ -42,3 +42,4 @@ GRANT EXECUTE ON FUNCTION public.pwm_get_citizen_collection_records(uuid)
   TO authenticated;
 
 COMMIT;
+

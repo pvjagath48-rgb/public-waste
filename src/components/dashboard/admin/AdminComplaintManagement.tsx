@@ -7,11 +7,16 @@ import {
   getAdminComplaintDetail,
   getAdminLookups,
   listAdminComplaints,
+  markComplaintUnderReview,
   provisionAdminWorker,
+  reassignAdminComplaint,
+  reopenComplaintAsAdmin,
   resolveAdminComplaint,
   reviewAdminComplaint,
   searchAdminWorkerCandidates,
+  setAdminComplaintDeadline,
   setAdminComplaintPriority,
+  verifyComplaintWard,
   workflowStatuses,
   type AdminComplaintDetail,
   type AdminComplaintFilters,
@@ -68,11 +73,18 @@ interface WorkerCandidatesState {
   error: string | null
 }
 
-function WorkerProvisioningPanel({ onProvisioned }: { onProvisioned: () => void }) {
+function WorkerProvisioningPanel({
+  wards,
+  onProvisioned,
+}: {
+  wards: AdminLookups['wards']
+  onProvisioned: () => void
+}) {
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [candidateId, setCandidateId] = useState('')
   const [employeeNumber, setEmployeeNumber] = useState('')
+  const [workerWardId, setWorkerWardId] = useState('')
   const [revision, setRevision] = useState(0)
   const [candidatesState, setCandidatesState] = useState<WorkerCandidatesState | null>(
     null,
@@ -127,9 +139,10 @@ function WorkerProvisioningPanel({ onProvisioned }: { onProvisioned: () => void 
     setBusy(true)
     setError(null)
     try {
-      await provisionAdminWorker(candidateId, employeeNumber)
+      await provisionAdminWorker(candidateId, employeeNumber, workerWardId || null)
       setCandidateId('')
       setEmployeeNumber('')
+      setWorkerWardId('')
       setSearch('')
       setDebouncedSearch('')
       setRevision((value) => value + 1)
@@ -144,15 +157,15 @@ function WorkerProvisioningPanel({ onProvisioned }: { onProvisioned: () => void 
   return (
     <Card>
       <div>
-        <h2 className="font-display text-lg font-semibold text-white">
+        <h2 className="font-display text-ink text-lg font-semibold">
           Provision a field worker
         </h2>
         <p className="text-muted mt-1 text-sm leading-6">
           Search active accounts without a worker record. Provisioning authorizes the
-          worker role and creates the employee record in one database transaction.
+          worker role, assigns their primary ward, and creates the employee record.
         </p>
       </div>
-      <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <TextField
           autoComplete="off"
           label="Find an account"
@@ -182,6 +195,18 @@ function WorkerProvisioningPanel({ onProvisioned }: { onProvisioned: () => void 
           onChange={(event) => setEmployeeNumber(event.currentTarget.value)}
           placeholder="e.g. W-104"
           value={employeeNumber}
+        />
+        <SelectField
+          label="Assigned ward"
+          onChange={(event) => setWorkerWardId(event.currentTarget.value)}
+          options={[
+            { label: 'Choose ward (required for Ward Admin)', value: '' },
+            ...wards.map((w) => ({
+              label: `Ward ${w.ward_number} · ${w.ward_name}`,
+              value: w.id,
+            })),
+          ]}
+          value={workerWardId}
         />
       </div>
       {candidateError && (
@@ -220,6 +245,14 @@ function WorkerProvisioningPanel({ onProvisioned }: { onProvisioned: () => void 
   )
 }
 
+function toLocalDateTimeInput(value: string | null): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.valueOf())) return ''
+  const tzOffsetMs = date.getTimezoneOffset() * 60000
+  return new Date(date.getTime() - tzOffsetMs).toISOString().slice(0, 16)
+}
+
 function AdminComplaintDetailPanel({
   detail,
   lookups,
@@ -231,10 +264,20 @@ function AdminComplaintDetailPanel({
 }) {
   const [reviewReason, setReviewReason] = useState('')
   const [assignmentReason, setAssignmentReason] = useState('')
+  const [assignDeadline, setAssignDeadline] = useState('')
   const [cancellationReason, setCancellationReason] = useState('')
+  const [reassignWorkerId, setReassignWorkerId] = useState('')
+  const [reassignReason, setReassignReason] = useState('')
   const [resolutionReason, setResolutionReason] = useState('')
+  const [reopenReason, setReopenReason] = useState('')
   const [workerId, setWorkerId] = useState('')
+  const [selectedWardId, setSelectedWardId] = useState(detail.complaint.ward_id)
+  const [wardVerifyNote, setWardVerifyNote] = useState('')
   const [priority, setPriority] = useState<ComplaintPriority>(detail.complaint.priority)
+  const [deadlineInput, setDeadlineInput] = useState(() =>
+    toLocalDateTimeInput(detail.complaint.due_at),
+  )
+  const [deadlineNote, setDeadlineNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -276,7 +319,7 @@ function AdminComplaintDetailPanel({
             <p className="text-neon text-xs font-semibold tracking-wide">
               {complaint.complaint_number}
             </p>
-            <h2 className="font-display mt-2 text-2xl font-semibold tracking-tight text-white">
+            <h2 className="font-display text-ink mt-2 text-2xl font-semibold tracking-tight">
               {complaint.title}
             </h2>
             <p className="text-muted mt-2 text-xs">
@@ -305,14 +348,117 @@ function AdminComplaintDetailPanel({
           {complaint.latitude !== null && complaint.longitude !== null && (
             <DetailFact
               label="Coordinates"
-              value={`${complaint.latitude.toFixed(5)}, ${complaint.longitude.toFixed(5)}`}
+              value={`${complaint.latitude.toFixed(5)}, ${complaint.longitude.toFixed(5)}${complaint.location_accuracy_m != null ? ` (±${Math.round(complaint.location_accuracy_m)} m)` : ''}`}
+            />
+          )}
+          <DetailFact
+            label="Ward routing"
+            value={`${complaint.ward_match_method.replaceAll('_', ' ')} (${complaint.ward_verified ? 'Verified' : 'Needs verification'})`}
+          />
+          {complaint.ai_suggested_category && (
+            <DetailFact
+              label="AI pre-classification"
+              value={`${complaint.ai_suggested_category}${complaint.ai_confidence != null ? ` (${Math.round(complaint.ai_confidence * 100)}%)` : ''}`}
+            />
+          )}
+          {complaint.due_at && (
+            <DetailFact
+              label="Target deadline"
+              value={new Date(complaint.due_at).toLocaleString()}
+            />
+          )}
+          {complaint.under_review_at && (
+            <DetailFact
+              label="Under review"
+              value={new Date(complaint.under_review_at).toLocaleString()}
+            />
+          )}
+          {complaint.verified_at && (
+            <DetailFact
+              label="Verified at"
+              value={new Date(complaint.verified_at).toLocaleString()}
+            />
+          )}
+          {complaint.assigned_at && (
+            <DetailFact
+              label="Assigned at"
+              value={new Date(complaint.assigned_at).toLocaleString()}
+            />
+          )}
+          {complaint.started_at && (
+            <DetailFact
+              label="Collection started"
+              value={new Date(complaint.started_at).toLocaleString()}
+            />
+          )}
+          {complaint.resolved_at && (
+            <DetailFact
+              label="Resolved at"
+              value={new Date(complaint.resolved_at).toLocaleString()}
+            />
+          )}
+          {complaint.reopened_at && (
+            <DetailFact
+              label="Reopened at"
+              value={new Date(complaint.reopened_at).toLocaleString()}
             />
           )}
         </div>
       </Card>
 
       <Card>
-        <h3 className="font-display text-lg font-semibold text-white">Report details</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-ink text-lg font-semibold">
+              Ward verification & manual routing
+            </h3>
+            <p className="text-muted mt-1 text-xs">
+              Verify the complaint ward when GPS boundaries were unavailable or forward a
+              misrouted report.
+            </p>
+          </div>
+          <StatusBadge tone={complaint.ward_verified ? 'success' : 'warning'}>
+            {complaint.ward_verified ? 'Ward verified' : 'Unverified ward'}
+          </StatusBadge>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+          <SelectField
+            label="Assigned ward"
+            onChange={(e) => setSelectedWardId(e.currentTarget.value)}
+            options={lookups.wards.map((w) => ({
+              label: `Ward ${w.ward_number} · ${w.ward_name}`,
+              value: w.id,
+            }))}
+            value={selectedWardId}
+          />
+          <TextField
+            label="Verification note (optional)"
+            onChange={(e) => setWardVerifyNote(e.currentTarget.value)}
+            placeholder="Confirmed against local street boundary"
+            value={wardVerifyNote}
+          />
+          <Button
+            loading={busy}
+            onClick={() =>
+              void runAction(
+                () =>
+                  verifyComplaintWard({
+                    complaintId: complaint.id,
+                    wardId: selectedWardId,
+                    note: wardVerifyNote,
+                  }),
+                'Complaint ward verified.',
+              )
+            }
+            variant="secondary"
+          >
+            Verify / save ward
+          </Button>
+        </div>
+      </Card>
+
+      <Card>
+        <h3 className="font-display text-ink text-lg font-semibold">Report details</h3>
         <p className="text-mist mt-3 text-sm leading-7 whitespace-pre-wrap">
           {complaint.description}
         </p>
@@ -328,14 +474,15 @@ function AdminComplaintDetailPanel({
         )}
       </Card>
 
-      <Card>
+      <Card className="grid gap-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h3 className="font-display text-lg font-semibold text-white">
-              Priority management
+            <h3 className="font-display text-ink text-lg font-semibold">
+              Priority &amp; deadline management
             </h3>
             <p className="text-muted mt-1 text-xs">
-              Priority changes are recorded in the administrator activity log.
+              Priority and SLA deadline updates are recorded in the administrator activity
+              log and notify active workers.
             </p>
           </div>
           <StatusBadge
@@ -350,7 +497,7 @@ function AdminComplaintDetailPanel({
             {complaint.priority}
           </StatusBadge>
         </div>
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <SelectField
             label="Set priority"
             onChange={(event) =>
@@ -376,23 +523,77 @@ function AdminComplaintDetailPanel({
             Save priority
           </Button>
         </div>
+        <div className="border-line grid gap-3 border-t pt-4 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end">
+          <TextField
+            label="Target resolution deadline"
+            onChange={(e) => setDeadlineInput(e.currentTarget.value)}
+            type="datetime-local"
+            value={deadlineInput}
+          />
+          <TextField
+            label="Deadline note (optional)"
+            maxLength={500}
+            onChange={(e) => setDeadlineNote(e.currentTarget.value)}
+            placeholder="e.g. Same-day market sweep"
+            value={deadlineNote}
+          />
+          <Button
+            disabled={!deadlineInput}
+            loading={busy}
+            onClick={() =>
+              void runAction(
+                () =>
+                  setAdminComplaintDeadline({
+                    complaintId: complaint.id,
+                    dueAt: deadlineInput,
+                    note: deadlineNote,
+                  }),
+                'Target deadline saved and logged.',
+              )
+            }
+            variant="secondary"
+          >
+            Save deadline
+          </Button>
+          {complaint.due_at && (
+            <Button
+              loading={busy}
+              onClick={() =>
+                void runAction(async () => {
+                  await setAdminComplaintDeadline({
+                    complaintId: complaint.id,
+                    dueAt: null,
+                    note: 'Deadline cleared by administrator',
+                  })
+                  setDeadlineInput('')
+                }, 'Target deadline cleared.')
+              }
+              variant="ghost"
+            >
+              Clear deadline
+            </Button>
+          )}
+        </div>
       </Card>
 
-      {(complaint.status === 'submitted' || complaint.status === 'verified') && (
+      {(complaint.status === 'submitted' ||
+        complaint.status === 'under_review' ||
+        complaint.status === 'reopened' ||
+        complaint.status === 'verified') && (
         <Card>
-          <h3 className="font-display text-lg font-semibold text-white">
-            {complaint.status === 'submitted'
-              ? 'Review complaint'
-              : 'Assign collection worker'}
+          <h3 className="font-display text-ink text-lg font-semibold">
+            {complaint.status === 'verified'
+              ? 'Assign collection worker'
+              : 'Review & verify complaint'}
           </h3>
-          {complaint.status === 'submitted' ? (
+          {complaint.status !== 'verified' ? (
             <div className="mt-4 grid gap-4">
               <label className="grid gap-2">
                 <span className="text-mist text-sm font-medium">
                   Review note or rejection reason
                 </span>
                 <textarea
-                  className="bg-abyss border-line focus:border-neon/60 min-h-24 rounded-xl border px-3.5 py-3 text-sm text-white outline-none"
+                  className="bg-abyss border-line focus:border-neon/60 text-ink min-h-24 rounded-xl border px-3.5 py-3 text-sm outline-none"
                   maxLength={1000}
                   onChange={(event) => setReviewReason(event.currentTarget.value)}
                   placeholder="A reason is required when rejecting."
@@ -400,6 +601,21 @@ function AdminComplaintDetailPanel({
                 />
               </label>
               <div className="flex flex-wrap gap-3">
+                {(complaint.status === 'submitted' ||
+                  complaint.status === 'reopened') && (
+                  <Button
+                    loading={busy}
+                    onClick={() =>
+                      void runAction(
+                        () => markComplaintUnderReview(complaint.id, reviewReason),
+                        'Complaint moved to Under Review.',
+                      )
+                    }
+                    variant="secondary"
+                  >
+                    Mark Under Review
+                  </Button>
+                )}
                 <Button
                   loading={busy}
                   onClick={() =>
@@ -410,7 +626,7 @@ function AdminComplaintDetailPanel({
                           approve: true,
                           reason: reviewReason,
                         }),
-                      'Complaint verified and submitted to the assignment queue.',
+                      'Complaint verified and moved to the worker assignment queue.',
                     )
                   }
                 >
@@ -438,18 +654,26 @@ function AdminComplaintDetailPanel({
           ) : (
             <div className="mt-4 grid gap-4">
               {availableWorkers.length ? (
-                <SelectField
-                  label="Available worker"
-                  onChange={(event) => setWorkerId(event.currentTarget.value)}
-                  options={[
-                    { label: 'Choose a worker', value: '' },
-                    ...availableWorkers.map((worker) => ({
-                      label: `${worker.employee_number} · ${worker.full_name}`,
-                      value: worker.id,
-                    })),
-                  ]}
-                  value={workerId}
-                />
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <SelectField
+                    label="Available worker"
+                    onChange={(event) => setWorkerId(event.currentTarget.value)}
+                    options={[
+                      { label: 'Choose a worker', value: '' },
+                      ...availableWorkers.map((worker) => ({
+                        label: `${worker.employee_number} · ${worker.full_name}${worker.ward_id === complaint.ward_id ? ' (Same ward)' : ''}`,
+                        value: worker.id,
+                      })),
+                    ]}
+                    value={workerId}
+                  />
+                  <TextField
+                    label="Task deadline (optional)"
+                    onChange={(e) => setAssignDeadline(e.currentTarget.value)}
+                    type="datetime-local"
+                    value={assignDeadline}
+                  />
+                </div>
               ) : (
                 <p className="text-warning text-sm">
                   No active available workers can be assigned at this time.
@@ -458,7 +682,7 @@ function AdminComplaintDetailPanel({
               <label className="grid gap-2">
                 <span className="text-mist text-sm font-medium">Assignment note</span>
                 <textarea
-                  className="bg-abyss border-line focus:border-neon/60 min-h-20 rounded-xl border px-3.5 py-3 text-sm text-white outline-none"
+                  className="bg-abyss border-line focus:border-neon/60 text-ink min-h-20 rounded-xl border px-3.5 py-3 text-sm outline-none"
                   maxLength={1000}
                   onChange={(event) => setAssignmentReason(event.currentTarget.value)}
                   placeholder="Optional instructions for the assigned worker."
@@ -474,8 +698,10 @@ function AdminComplaintDetailPanel({
                       complaintId: complaint.id,
                       workerId,
                       reason: assignmentReason,
+                      dueAt: assignDeadline || null,
                     })
                     setWorkerId('')
+                    setAssignDeadline('')
                   }, 'Worker assigned. The citizen and worker have been notified.')
                 }
               >
@@ -487,7 +713,7 @@ function AdminComplaintDetailPanel({
                     Reject verified complaint
                   </span>
                   <textarea
-                    className="bg-abyss border-line focus:border-neon/60 min-h-20 rounded-xl border px-3.5 py-3 text-sm text-white outline-none"
+                    className="bg-abyss border-line focus:border-neon/60 text-ink min-h-20 rounded-xl border px-3.5 py-3 text-sm outline-none"
                     maxLength={1000}
                     onChange={(event) => setReviewReason(event.currentTarget.value)}
                     placeholder="Explain why this verified complaint should be rejected."
@@ -520,52 +746,131 @@ function AdminComplaintDetailPanel({
       )}
 
       {(complaint.status === 'assigned' || complaint.status === 'in_progress') && (
-        <Card>
-          <h3 className="font-display text-lg font-semibold text-white">
-            Active assignment
+        <Card className="grid gap-4">
+          <h3 className="font-display text-ink text-lg font-semibold">
+            Active assignment &amp; reassignment
           </h3>
           {latestAssignmentEvent ? (
-            <p className="text-mist mt-2 text-sm">
+            <p className="text-mist text-sm">
               {latestAssignmentEvent.worker_name} ·{' '}
               {latestAssignmentEvent.employee_number} · {latestAssignmentEvent.action}
             </p>
           ) : (
-            <p className="text-muted mt-2 text-sm">
-              Assignment details are not available.
-            </p>
+            <p className="text-muted text-sm">Assignment details are not available.</p>
           )}
-          {activeAssignment && (
-            <label className="mt-4 grid gap-2">
-              <span className="text-mist text-sm font-medium">
-                Reason for reassigning this task
-              </span>
-              <textarea
-                className="bg-abyss border-line focus:border-neon/60 min-h-20 rounded-xl border px-3.5 py-3 text-sm text-white outline-none"
-                maxLength={1000}
-                onChange={(event) => setCancellationReason(event.currentTarget.value)}
-                value={cancellationReason}
+
+          <div className="border-line grid gap-3 border-t pt-4">
+            <h4 className="text-ink text-sm font-semibold">
+              Direct reassign to another available worker
+            </h4>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <SelectField
+                label="Replacement worker"
+                onChange={(e) => setReassignWorkerId(e.currentTarget.value)}
+                options={[
+                  { label: 'Choose available replacement worker', value: '' },
+                  ...availableWorkers.map((worker) => ({
+                    label: `${worker.employee_number} · ${worker.full_name}${worker.ward_id === complaint.ward_id ? ' (Same ward)' : ''}`,
+                    value: worker.id,
+                  })),
+                ]}
+                value={reassignWorkerId}
               />
-              <span className="text-muted text-xs">
-                Cancelling returns the complaint to verified so it can be reassigned.
-              </span>
-            </label>
-          )}
-          {activeAssignment && (
+              <TextField
+                label="Reason for reassignment"
+                maxLength={1000}
+                onChange={(e) => setReassignReason(e.currentTarget.value)}
+                placeholder="Shift change, proximity, or vehicle breakdown"
+                value={reassignReason}
+              />
+            </div>
             <Button
-              className="mt-4"
+              disabled={!reassignWorkerId || !reassignReason.trim()}
               loading={busy}
               onClick={() =>
-                void runAction(
-                  () =>
-                    cancelAdminAssignment(activeAssignment.task_id, cancellationReason),
-                  'Assignment cancelled. The complaint is ready for reassignment.',
-                )
+                void runAction(async () => {
+                  await reassignAdminComplaint({
+                    complaintId: complaint.id,
+                    workerId: reassignWorkerId,
+                    reason: reassignReason,
+                  })
+                  setReassignWorkerId('')
+                  setReassignReason('')
+                }, 'Task reassigned to replacement worker and logged.')
               }
-              variant="danger"
+              size="sm"
+              variant="secondary"
             >
-              Cancel assignment
+              Reassign worker
             </Button>
+          </div>
+
+          {activeAssignment && (
+            <div className="border-line grid gap-3 border-t pt-4">
+              <label className="grid gap-2">
+                <span className="text-mist text-sm font-medium">
+                  Or cancel current assignment
+                </span>
+                <textarea
+                  className="bg-abyss border-line focus:border-neon/60 text-ink min-h-20 rounded-xl border px-3.5 py-3 text-sm outline-none"
+                  maxLength={1000}
+                  onChange={(event) => setCancellationReason(event.currentTarget.value)}
+                  value={cancellationReason}
+                />
+                <span className="text-muted text-xs">
+                  Cancelling returns the complaint to verified so it can be assigned
+                  later.
+                </span>
+              </label>
+              <Button
+                className="w-fit"
+                loading={busy}
+                onClick={() =>
+                  void runAction(
+                    () =>
+                      cancelAdminAssignment(activeAssignment.task_id, cancellationReason),
+                    'Assignment cancelled. The complaint is ready for reassignment.',
+                  )
+                }
+                variant="danger"
+              >
+                Cancel assignment
+              </Button>
+            </div>
           )}
+        </Card>
+      )}
+
+      {(complaint.status === 'resolved' || complaint.status === 'rejected') && (
+        <Card className="grid gap-3">
+          <h3 className="font-display text-ink text-lg font-semibold">
+            Reopen complaint
+          </h3>
+          <p className="text-muted text-xs leading-5">
+            Reopening moves this {complaint.status} complaint to Reopened for fresh review
+            and worker assignment, recording full status and audit history.
+          </p>
+          <textarea
+            className="bg-abyss border-line focus:border-neon/60 text-ink min-h-20 rounded-xl border px-3.5 py-3 text-sm outline-none"
+            maxLength={1000}
+            onChange={(e) => setReopenReason(e.currentTarget.value)}
+            placeholder="Reason for reopening complaint (required)"
+            value={reopenReason}
+          />
+          <Button
+            className="w-fit"
+            disabled={reopenReason.trim().length < 3}
+            loading={busy}
+            onClick={() =>
+              void runAction(async () => {
+                await reopenComplaintAsAdmin(complaint.id, reopenReason)
+                setReopenReason('')
+              }, 'Complaint reopened for administrative review.')
+            }
+            variant="secondary"
+          >
+            Reopen complaint
+          </Button>
         </Card>
       )}
 
@@ -575,7 +880,7 @@ function AdminComplaintDetailPanel({
           (record) => record.after_image_path && record.after_url,
         ) && (
           <Card>
-            <h3 className="font-display text-lg font-semibold text-white">
+            <h3 className="font-display text-ink text-lg font-semibold">
               Verify collection completion
             </h3>
             <p className="text-muted mt-1 text-sm">
@@ -584,7 +889,7 @@ function AdminComplaintDetailPanel({
             <label className="mt-4 grid gap-2">
               <span className="text-mist text-sm font-medium">Resolution note</span>
               <textarea
-                className="bg-abyss border-line focus:border-neon/60 min-h-20 rounded-xl border px-3.5 py-3 text-sm text-white outline-none"
+                className="bg-abyss border-line focus:border-neon/60 text-ink min-h-20 rounded-xl border px-3.5 py-3 text-sm outline-none"
                 maxLength={1000}
                 onChange={(event) => setResolutionReason(event.currentTarget.value)}
                 placeholder="Record what was verified."
@@ -610,7 +915,7 @@ function AdminComplaintDetailPanel({
       <Card>
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h3 className="font-display text-lg font-semibold text-white">
+            <h3 className="font-display text-ink text-lg font-semibold">
               Citizen evidence
             </h3>
             <p className="text-muted mt-1 text-xs">
@@ -624,13 +929,13 @@ function AdminComplaintDetailPanel({
 
       {detail.collectionEvidence.length > 0 && (
         <Card>
-          <h3 className="font-display text-lg font-semibold text-white">
+          <h3 className="font-display text-ink text-lg font-semibold">
             Collection and resolution evidence
           </h3>
           <div className="mt-4 grid gap-4">
             {detail.collectionEvidence.map((record) => (
               <div className="border-line bg-abyss rounded-xl border p-4" key={record.id}>
-                <p className="text-sm font-semibold text-white">
+                <p className="text-ink text-sm font-semibold">
                   {record.waste_quantity} {record.quantity_unit}
                 </p>
                 {record.collection_remarks && (
@@ -902,7 +1207,7 @@ export function AdminComplaintManagement() {
         header: 'Complaint ID',
         cell: (complaint) => (
           <button
-            className="text-neon text-left text-xs font-semibold hover:text-white"
+            className="text-neon hover:text-ink text-left text-xs font-semibold"
             onClick={() => setSelectedId(complaint.id)}
             type="button"
           >
@@ -915,7 +1220,7 @@ export function AdminComplaintManagement() {
         header: 'Complaint',
         cell: (complaint) => (
           <button
-            className="hover:text-neon text-left font-medium text-white"
+            className="hover:text-neon text-ink text-left font-medium"
             onClick={() => setSelectedId(complaint.id)}
             type="button"
           >
@@ -974,21 +1279,22 @@ export function AdminComplaintManagement() {
           onRetry={() => setRevision((value) => value + 1)}
         />
       ) : countsState.counts ? (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {(
             [
               ['Submitted', countsState.counts.submitted],
+              ['Under Review', countsState.counts.under_review],
               ['Verified', countsState.counts.verified],
               ['Assigned', countsState.counts.assigned],
               ['In progress', countsState.counts.in_progress],
               ['Resolved', countsState.counts.resolved],
+              ['Rejected', countsState.counts.rejected],
+              ['Reopened', countsState.counts.reopened],
             ] as const
           ).map(([label, count]) => (
             <Card className="p-4" key={label}>
               <p className="text-muted text-xs">{label}</p>
-              <p className="font-display mt-2 text-2xl font-semibold text-white">
-                {count}
-              </p>
+              <p className="font-display text-ink mt-2 text-2xl font-semibold">{count}</p>
             </Card>
           ))}
         </div>
@@ -1011,6 +1317,7 @@ export function AdminComplaintManagement() {
           setLookupRevision((value) => value + 1)
           setToastMessage('Worker account authorized and provisioned.')
         }}
+        wards={lookups?.wards ?? []}
       />
 
       <Card>
@@ -1172,7 +1479,7 @@ export function AdminComplaintManagement() {
           (complaint) => complaint.latitude !== null && complaint.longitude !== null,
         ) && (
           <Card>
-            <h2 className="font-display text-lg font-semibold text-white">
+            <h2 className="font-display text-ink text-lg font-semibold">
               Authorized complaint map
             </h2>
             <p className="text-muted mt-1 text-sm">
@@ -1203,7 +1510,7 @@ export function AdminComplaintManagement() {
       {selectedId && (
         <section aria-label="Selected complaint" aria-live="polite">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-display text-xl font-semibold text-white">
+            <h2 className="font-display text-ink text-xl font-semibold">
               Selected complaint
             </h2>
             <Button onClick={() => setSelectedId(null)} variant="ghost">

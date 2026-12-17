@@ -1,8 +1,22 @@
 import { format } from 'date-fns'
 import { z } from 'zod'
 import { getSupabaseClient } from '../lib/supabase.ts'
+import type {
+  DuplicateComplaintCandidate,
+  SmartBinRecord,
+  WardBoundaryGeoJson,
+  WardMatchMethod,
+  WardRecord,
+} from '../types/waste.ts'
 import type { UserProfile } from './authService.ts'
 
+import {
+  avatarFileSchema,
+  MAX_AVATAR_BYTES,
+  PROFILE_AVATARS_BUCKET,
+} from '../utils/citizenProfileRules.ts'
+
+export { MAX_AVATAR_BYTES, PROFILE_AVATARS_BUCKET }
 export const COMPLAINT_EVIDENCE_BUCKET = 'pwm-complaint-evidence'
 export const COMPLAINT_IMAGES_BUCKET = 'complaint-images'
 export const MAX_EVIDENCE_IMAGE_BYTES = 10 * 1024 * 1024
@@ -17,11 +31,13 @@ const allowedEvidenceMimeTypes = new Set([
 
 export const complaintStatuses = [
   'submitted',
+  'under_review',
   'verified',
   'assigned',
   'in_progress',
   'resolved',
   'rejected',
+  'reopened',
   'cancelled',
 ] as const
 
@@ -37,10 +53,27 @@ export interface ComplaintRecord {
   description: string
   latitude: number | null
   longitude: number | null
+  location_accuracy_m: number | null
   address: string | null
   priority: 'low' | 'normal' | 'high' | 'urgent'
   status: ComplaintStatus
   rejection_reason: string | null
+  ward_match_method: WardMatchMethod
+  ward_verified: boolean
+  ai_suggested_category: string | null
+  ai_confidence: number | null
+  ai_waste_tags: string[] | null
+  duplicate_of_complaint_id: string | null
+  qr_bin_id: string | null
+  source_channel: 'web' | 'qr' | 'pwa' | 'mobile'
+  incident_at: string
+  under_review_at: string | null
+  verified_at: string | null
+  assigned_at: string | null
+  started_at: string | null
+  resolved_at: string | null
+  reopened_at: string | null
+  due_at: string | null
   created_at: string
   updated_at: string
 }
@@ -52,6 +85,15 @@ export interface DashboardSummary {
   resolved: number
   unreadNotifications: number
   recentComplaints: ComplaintRecord[]
+}
+
+export interface CitizenWardStatistics {
+  wardNumber: number
+  wardName: string
+  complaints30d: number
+  resolved30d: number
+  collectedKg: number
+  cleanlinessScore: number | null
 }
 
 export interface ComplaintListResult {
@@ -74,6 +116,12 @@ export interface CollectionSchedule {
   categoryName: string
   scheduledDate: string
   scheduledTime: string
+  vehicleNumber: string | null
+  routeNotes: string | null
+  collectionArea: string | null
+  taskDeadline: string | null
+  latitude: number | null
+  longitude: number | null
 }
 
 export interface ComplaintDetail {
@@ -120,28 +168,67 @@ export interface CitizenNotification {
   id: string
   title: string
   message: string
-  notification_type: 'complaint_update' | 'task_assignment' | 'schedule_update' | 'system'
+  notification_type:
+    | 'complaint_update'
+    | 'task_assignment'
+    | 'schedule_update'
+    | 'system'
+    | 'duplicate_alert'
+    | 'smart_bin_alert'
   is_read: boolean
   created_at: string
 }
 
-const complaintSchema = z.object({
-  id: z.string().uuid(),
-  complaint_number: z.string(),
-  citizen_id: z.string().uuid(),
-  category_id: z.string().uuid(),
-  ward_id: z.string().uuid(),
-  title: z.string(),
-  description: z.string(),
-  latitude: z.number().nullable(),
-  longitude: z.number().nullable(),
-  address: z.string().nullable(),
-  priority: z.enum(['low', 'normal', 'high', 'urgent']),
-  status: z.enum(complaintStatuses),
-  rejection_reason: z.string().nullable(),
-  created_at: z.string(),
-  updated_at: z.string(),
-})
+export interface NotificationPreferences {
+  user_id: string
+  complaint_updates: boolean
+  task_assignments: boolean
+  schedule_updates: boolean
+  system_alerts: boolean
+}
+
+const complaintSchema = z
+  .object({
+    id: z.string().uuid(),
+    complaint_number: z.string(),
+    citizen_id: z.string().uuid(),
+    category_id: z.string().uuid(),
+    ward_id: z.string().uuid(),
+    title: z.string(),
+    description: z.string(),
+    latitude: z.number().nullable(),
+    longitude: z.number().nullable(),
+    location_accuracy_m: z.number().nullable().optional().default(null),
+    address: z.string().nullable(),
+    priority: z.enum(['low', 'normal', 'high', 'urgent']),
+    status: z.enum(complaintStatuses),
+    rejection_reason: z.string().nullable(),
+    ward_match_method: z
+      .enum(['gps_boundary', 'manual', 'profile_default', 'qr_bin', 'admin_verified'])
+      .optional()
+      .default('profile_default'),
+    ward_verified: z.boolean().optional().default(false),
+    ai_suggested_category: z.string().nullable().optional().default(null),
+    ai_confidence: z.coerce.number().nullable().optional().default(null),
+    ai_waste_tags: z.array(z.string()).nullable().optional().default(null),
+    duplicate_of_complaint_id: z.string().uuid().nullable().optional().default(null),
+    qr_bin_id: z.string().uuid().nullable().optional().default(null),
+    source_channel: z.enum(['web', 'qr', 'pwa', 'mobile']).optional().default('web'),
+    incident_at: z.string().optional(),
+    under_review_at: z.string().nullable().optional().default(null),
+    verified_at: z.string().nullable().optional().default(null),
+    assigned_at: z.string().nullable().optional().default(null),
+    started_at: z.string().nullable().optional().default(null),
+    resolved_at: z.string().nullable().optional().default(null),
+    reopened_at: z.string().nullable().optional().default(null),
+    due_at: z.string().nullable().optional().default(null),
+    created_at: z.string(),
+    updated_at: z.string(),
+  })
+  .transform((row) => ({
+    ...row,
+    incident_at: row.incident_at ?? row.created_at,
+  }))
 
 const categorySchema = z.object({
   id: z.string().uuid(),
@@ -149,10 +236,34 @@ const categorySchema = z.object({
   description: z.string().nullable(),
 })
 
-const wardSchema = z.object({
+const geoJsonSchema: z.ZodType<WardBoundaryGeoJson | null> = z
+  .object({
+    type: z.enum(['Polygon', 'MultiPolygon', 'Feature']),
+    coordinates: z.unknown().optional(),
+    geometry: z
+      .object({
+        type: z.enum(['Polygon', 'MultiPolygon']),
+        coordinates: z.unknown(),
+      })
+      .optional(),
+    properties: z.record(z.string(), z.unknown()).optional(),
+  })
+  .nullable()
+
+const fullWardSchema = z.object({
   id: z.string().uuid(),
   ward_number: z.number().int().positive(),
   ward_name: z.string(),
+  ward_code: z.string().nullable().optional().default(null),
+  description: z.string().nullable().optional().default(null),
+  boundary_geojson: geoJsonSchema.optional().default(null),
+  center_lat: z.number().nullable().optional().default(null),
+  center_lng: z.number().nullable().optional().default(null),
+  radius_meters: z.number().int().nullable().optional().default(null),
+  area_sq_km: z.coerce.number().nullable().optional().default(null),
+  population_estimate: z.number().int().nullable().optional().default(null),
+  is_active: z.boolean().optional().default(true),
+  deactivated_at: z.string().nullable().optional().default(null),
 })
 
 const scheduleSchema = z.object({
@@ -161,6 +272,12 @@ const scheduleSchema = z.object({
   category_id: z.string().uuid(),
   scheduled_date: z.string(),
   scheduled_time: z.string(),
+  vehicle_number: z.string().nullable().optional().default(null),
+  route_notes: z.string().nullable().optional().default(null),
+  collection_area: z.string().nullable().optional().default(null),
+  task_deadline: z.string().nullable().optional().default(null),
+  latitude: z.number().nullable().optional().default(null),
+  longitude: z.number().nullable().optional().default(null),
 })
 
 const historySchema = z.object({
@@ -204,9 +321,19 @@ const notificationSchema = z.object({
     'task_assignment',
     'schedule_update',
     'system',
+    'duplicate_alert',
+    'smart_bin_alert',
   ]),
   is_read: z.boolean(),
   created_at: z.string(),
+})
+
+const notificationPreferencesSchema = z.object({
+  user_id: z.string().uuid(),
+  complaint_updates: z.boolean(),
+  task_assignments: z.boolean(),
+  schedule_updates: z.boolean(),
+  system_alerts: z.boolean(),
 })
 
 const profileSchema = z.object({
@@ -216,13 +343,18 @@ const profileSchema = z.object({
   phone: z.string().nullable(),
   address: z.string().nullable(),
   ward_id: z.string().uuid().nullable(),
-  role: z.enum(['citizen', 'worker', 'admin']),
+  avatar_path: z.string().nullable().optional().default(null),
+  home_latitude: z.number().nullable().optional().default(null),
+  home_longitude: z.number().nullable().optional().default(null),
+  home_accuracy_m: z.number().nullable().optional().default(null),
+  ward_verified: z.boolean().optional().default(false),
+  role: z.enum(['citizen', 'worker', 'ward_admin', 'super_admin', 'admin']),
   account_status: z.enum(['active', 'suspended', 'disabled']),
   created_at: z.string(),
 })
 
 const complaintFields =
-  'id, complaint_number, citizen_id, category_id, ward_id, title, description, latitude, longitude, address, priority, status, rejection_reason, created_at, updated_at'
+  'id, complaint_number, citizen_id, category_id, ward_id, title, description, latitude, longitude, location_accuracy_m, address, priority, status, rejection_reason, ward_match_method, ward_verified, ai_suggested_category, ai_confidence, ai_waste_tags, duplicate_of_complaint_id, qr_bin_id, source_channel, incident_at, under_review_at, verified_at, assigned_at, started_at, resolved_at, reopened_at, due_at, created_at, updated_at'
 
 function assertQuerySucceeded(error: { message: string } | null): void {
   if (error) throw error
@@ -298,6 +430,10 @@ export async function listCitizenComplaints(
   options: {
     search: string
     status: ComplaintStatus | 'all'
+    categoryId?: string
+    priority?: 'low' | 'normal' | 'high' | 'urgent' | 'all'
+    dateFrom?: string
+    dateTo?: string
     offset: number
     limit: number
   },
@@ -315,6 +451,12 @@ export async function listCitizenComplaints(
     )
   }
   if (options.status !== 'all') query = query.eq('status', options.status)
+  if (options.categoryId) query = query.eq('category_id', options.categoryId)
+  if (options.priority && options.priority !== 'all') {
+    query = query.eq('priority', options.priority)
+  }
+  if (options.dateFrom) query = query.gte('created_at', `${options.dateFrom}T00:00:00Z`)
+  if (options.dateTo) query = query.lte('created_at', `${options.dateTo}T23:59:59Z`)
 
   const { data, error, count } = await query
     .order('created_at', { ascending: false })
@@ -338,33 +480,205 @@ export async function getActiveWasteCategories(): Promise<WasteCategory[]> {
   return z.array(categorySchema).parse(data)
 }
 
-export async function listPublicWards(): Promise<
-  Array<{ id: string; ward_number: number; ward_name: string }>
-> {
+export async function listPublicWards(): Promise<WardRecord[]> {
   const { data, error } = await getSupabaseClient()
     .from('wards')
-    .select('id, ward_number, ward_name')
+    .select(
+      'id, ward_number, ward_name, ward_code, description, boundary_geojson, center_lat, center_lng, radius_meters, area_sq_km, population_estimate, is_active, deactivated_at',
+    )
+    .eq('is_active', true)
     .order('ward_number', { ascending: true })
 
   assertQuerySucceeded(error)
-  return z.array(wardSchema).parse(data)
+  return z.array(fullWardSchema).parse(data)
 }
 
-export async function getCitizenWard(wardId: string): Promise<{
-  id: string
-  ward_number: number
-  ward_name: string
-}> {
+export async function listPublicSmartBins(): Promise<SmartBinRecord[]> {
+  const { data, error } = await getSupabaseClient()
+    .from('smart_bins')
+    .select(
+      'id, bin_code, ward_id, location_name, latitude, longitude, bin_type, capacity_liters, fill_level_percent, battery_percent, sensor_status, last_telemetry_at, is_active',
+    )
+    .eq('is_active', true)
+    .order('bin_code', { ascending: true })
+
+  assertQuerySucceeded(error)
+  return z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        bin_code: z.string(),
+        ward_id: z.string().uuid(),
+        location_name: z.string(),
+        latitude: z.number().nullable(),
+        longitude: z.number().nullable(),
+        bin_type: z.enum([
+          'organic',
+          'recyclable',
+          'plastic',
+          'hazardous',
+          'mixed',
+          'e_waste',
+        ]),
+        capacity_liters: z.number().int(),
+        fill_level_percent: z.coerce.number().nullable(),
+        battery_percent: z.coerce.number().nullable(),
+        sensor_status: z.enum(['unconfigured', 'online', 'offline', 'maintenance']),
+        last_telemetry_at: z.string().nullable(),
+        is_active: z.boolean(),
+      }),
+    )
+    .parse(data ?? [])
+}
+
+export async function reopenCitizenComplaint(
+  complaintId: string,
+  reason: string,
+): Promise<void> {
+  const parsed = z
+    .object({
+      complaintId: z.string().uuid(),
+      reason: z.string().trim().min(3, 'Enter a clear reason for reopening.').max(1000),
+    })
+    .parse({ complaintId, reason })
+  const { error } = await getSupabaseClient().rpc('pwm_reopen_complaint', {
+    target_complaint_id: parsed.complaintId,
+    reopen_reason: parsed.reason,
+  })
+  assertQuerySucceeded(error)
+}
+
+export async function getCitizenWard(wardId: string): Promise<WardRecord> {
   const { data, error } = await getSupabaseClient()
     .from('wards')
-    .select('id, ward_number, ward_name')
+    .select(
+      'id, ward_number, ward_name, ward_code, description, boundary_geojson, center_lat, center_lng, radius_meters, area_sq_km, population_estimate, is_active, deactivated_at',
+    )
     .eq('id', wardId)
     .maybeSingle()
 
   assertQuerySucceeded(error)
   if (!data)
     throw new Error('Your registered ward could not be found. Contact an administrator.')
-  return wardSchema.parse(data)
+  return fullWardSchema.parse(data)
+}
+
+export async function setCitizenResidentialWard(
+  wardId: string,
+  gps?: { latitude: number; longitude: number; accuracyMeters?: number | null },
+): Promise<void> {
+  const { error } = await getSupabaseClient().rpc('pwm_citizen_set_ward', {
+    target_ward_id: z.string().uuid().parse(wardId),
+    gps_lat: gps?.latitude ?? null,
+    gps_lng: gps?.longitude ?? null,
+    gps_accuracy_m: gps?.accuracyMeters ?? null,
+  })
+  assertQuerySucceeded(error)
+}
+
+export async function detectWardFromCoordinates(
+  latitude: number,
+  longitude: number,
+): Promise<{
+  ward_id: string
+  ward_number: number
+  ward_name: string
+  match_method: string
+} | null> {
+  const { data, error } = await getSupabaseClient().rpc(
+    'pwm_detect_ward_from_coordinates',
+    {
+      lat: latitude,
+      lng: longitude,
+    },
+  )
+  assertQuerySucceeded(error)
+  if (!Array.isArray(data) || data.length === 0) return null
+  return z
+    .object({
+      ward_id: z.string().uuid(),
+      ward_number: z.number().int(),
+      ward_name: z.string(),
+      match_method: z.string(),
+    })
+    .parse(data[0])
+}
+
+export async function checkDuplicateComplaints(input: {
+  latitude: number
+  longitude: number
+  wardId?: string | null
+  categoryId?: string | null
+  title?: string | null
+  description?: string | null
+  incidentAt?: string | null
+}): Promise<DuplicateComplaintCandidate[]> {
+  const { data, error } = await getSupabaseClient().rpc(
+    'pwm_check_duplicate_complaints',
+    {
+      target_lat: input.latitude,
+      target_lng: input.longitude,
+      target_ward_id: input.wardId || null,
+      target_category_id: input.categoryId || null,
+      target_title: input.title || null,
+      target_description: input.description || null,
+      target_incident_at: input.incidentAt || null,
+    },
+  )
+  assertQuerySucceeded(error)
+  return z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        complaint_number: z.string(),
+        title: z.string(),
+        status: z.enum(complaintStatuses),
+        category_name: z.string(),
+        distance_meters: z.number().int(),
+        description: z.string().optional(),
+        similarity_score: z.number().optional(),
+        image_similarity_available: z.boolean().optional(),
+        created_at: z.string(),
+      }),
+    )
+    .parse(data ?? [])
+}
+
+export async function lookupQrBin(codeOrToken: string): Promise<SmartBinRecord | null> {
+  const { data, error } = await getSupabaseClient().rpc('pwm_lookup_qr_bin', {
+    target_code: codeOrToken.trim(),
+  })
+  assertQuerySucceeded(error)
+  if (!Array.isArray(data) || data.length === 0) return null
+  const row = z
+    .object({
+      id: z.string().uuid(),
+      bin_code: z.string(),
+      ward_id: z.string().uuid(),
+      ward_number: z.number().int(),
+      ward_name: z.string(),
+      location_name: z.string(),
+      latitude: z.number().nullable(),
+      longitude: z.number().nullable(),
+      bin_type: z.enum([
+        'organic',
+        'recyclable',
+        'plastic',
+        'hazardous',
+        'mixed',
+        'e_waste',
+      ]),
+      fill_level_percent: z.coerce.number().nullable(),
+      sensor_status: z.enum(['unconfigured', 'online', 'offline', 'maintenance']),
+    })
+    .parse(data[0])
+  return {
+    ...row,
+    capacity_liters: 240,
+    battery_percent: null,
+    last_telemetry_at: null,
+    is_active: true,
+  }
 }
 
 export async function listCollectionSchedules(): Promise<CollectionSchedule[]> {
@@ -373,7 +687,9 @@ export async function listCollectionSchedules(): Promise<CollectionSchedule[]> {
   const [schedules, categories, wards] = await Promise.all([
     client
       .from('collection_schedules')
-      .select('id, ward_id, category_id, scheduled_date, scheduled_time')
+      .select(
+        'id, ward_id, category_id, scheduled_date, scheduled_time, vehicle_number, route_notes, collection_area, task_deadline, latitude, longitude',
+      )
       .eq('schedule_status', 'scheduled')
       .gte('scheduled_date', today)
       .order('scheduled_date', { ascending: true })
@@ -391,7 +707,9 @@ export async function listCollectionSchedules(): Promise<CollectionSchedule[]> {
   const categoryRows = z
     .array(categorySchema.pick({ id: true, name: true }))
     .parse(categories.data)
-  const wardRows = z.array(wardSchema).parse(wards.data)
+  const wardRows = z
+    .array(fullWardSchema.pick({ id: true, ward_number: true, ward_name: true }))
+    .parse(wards.data)
   const categoryById = new Map(
     categoryRows.map((category) => [category.id, category.name]),
   )
@@ -411,6 +729,12 @@ export async function listCollectionSchedules(): Promise<CollectionSchedule[]> {
           categoryById.get(schedule.category_id) ?? 'Category no longer available',
         scheduledDate: schedule.scheduled_date,
         scheduledTime: schedule.scheduled_time,
+        vehicleNumber: schedule.vehicle_number,
+        routeNotes: schedule.route_notes,
+        collectionArea: schedule.collection_area,
+        taskDeadline: schedule.task_deadline,
+        latitude: schedule.latitude,
+        longitude: schedule.longitude,
       },
     ]
   })
@@ -423,8 +747,18 @@ export async function createCitizenComplaint(input: {
   title: string
   description: string
   address: string
+  priority?: 'low' | 'normal' | 'high' | 'urgent'
+  incidentAt?: string
   latitude: number | null
   longitude: number | null
+  locationAccuracyM?: number | null
+  wardMatchMethod?: WardMatchMethod
+  aiSuggestedCategory?: string | null
+  aiConfidence?: number | null
+  aiWasteTags?: string[] | null
+  duplicateOfComplaintId?: string | null
+  qrBinId?: string | null
+  sourceChannel?: 'web' | 'qr' | 'pwa' | 'mobile'
   images: File[]
 }): Promise<{ complaint: ComplaintRecord; imageWarnings: string[] }> {
   if (input.images.length > MAX_EVIDENCE_IMAGES) {
@@ -449,8 +783,20 @@ export async function createCitizenComplaint(input: {
       title: input.title,
       description: input.description,
       address: input.address,
+      priority: input.priority ?? 'normal',
+      incident_at: input.incidentAt
+        ? new Date(input.incidentAt).toISOString()
+        : new Date().toISOString(),
       latitude: input.latitude,
       longitude: input.longitude,
+      location_accuracy_m: input.locationAccuracyM ?? null,
+      ward_match_method: input.wardMatchMethod ?? 'profile_default',
+      ai_suggested_category: input.aiSuggestedCategory ?? null,
+      ai_confidence: input.aiConfidence ?? null,
+      ai_waste_tags: input.aiWasteTags ?? null,
+      duplicate_of_complaint_id: input.duplicateOfComplaintId ?? null,
+      qr_bin_id: input.qrBinId ?? null,
+      source_channel: input.sourceChannel ?? 'web',
     })
     .select(complaintFields)
     .single()
@@ -573,7 +919,11 @@ export async function getCitizenComplaintDetail(
   const category = categoryResult.data
     ? categorySchema.pick({ id: true, name: true }).parse(categoryResult.data)
     : null
-  const ward = wardResult.data ? wardSchema.parse(wardResult.data) : null
+  const ward = wardResult.data
+    ? fullWardSchema
+        .pick({ id: true, ward_number: true, ward_name: true })
+        .parse(wardResult.data)
+    : null
   const evidencePaths = [
     ...complaintImages.map((image) => image.storage_path),
     ...collectionRecords.flatMap((record) =>
@@ -665,9 +1015,84 @@ export async function listCitizenNotifications(
     .select('id, title, message, notification_type, is_read, created_at')
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
+    .limit(200)
 
   assertQuerySucceeded(error)
   return z.array(notificationSchema).parse(data)
+}
+
+export async function getCitizenWardStatistics(): Promise<CitizenWardStatistics | null> {
+  const { data, error } = await getSupabaseClient().rpc('pwm_get_citizen_ward_statistics')
+  assertQuerySucceeded(error)
+  const rows = z
+    .array(
+      z.object({
+        ward_number: z.coerce.number().int(),
+        ward_name: z.string(),
+        complaints_30d: z.coerce.number().int(),
+        resolved_30d: z.coerce.number().int(),
+        collected_kg: z.coerce.number(),
+        cleanliness_score: z.coerce.number().nullable(),
+      }),
+    )
+    .parse(data ?? [])
+  const row = rows[0]
+  return row
+    ? {
+        wardNumber: row.ward_number,
+        wardName: row.ward_name,
+        complaints30d: row.complaints_30d,
+        resolved30d: row.resolved_30d,
+        collectedKg: row.collected_kg,
+        cleanlinessScore: row.cleanliness_score,
+      }
+    : null
+}
+
+export async function getNotificationPreferences(
+  userId: string,
+): Promise<NotificationPreferences> {
+  const client = getSupabaseClient()
+  const { data, error } = await client
+    .from('notification_preferences')
+    .select(
+      'user_id, complaint_updates, task_assignments, schedule_updates, system_alerts',
+    )
+    .eq('user_id', userId)
+    .maybeSingle()
+  assertQuerySucceeded(error)
+  if (data) return notificationPreferencesSchema.parse(data)
+  const defaults: NotificationPreferences = {
+    user_id: userId,
+    complaint_updates: true,
+    task_assignments: true,
+    schedule_updates: true,
+    system_alerts: true,
+  }
+  const { data: created, error: createError } = await client
+    .from('notification_preferences')
+    .upsert(defaults, { onConflict: 'user_id' })
+    .select(
+      'user_id, complaint_updates, task_assignments, schedule_updates, system_alerts',
+    )
+    .single()
+  assertQuerySucceeded(createError)
+  return notificationPreferencesSchema.parse(created)
+}
+
+export async function updateNotificationPreferences(
+  preferences: NotificationPreferences,
+): Promise<NotificationPreferences> {
+  const parsed = notificationPreferencesSchema.parse(preferences)
+  const { data, error } = await getSupabaseClient()
+    .from('notification_preferences')
+    .upsert(parsed, { onConflict: 'user_id' })
+    .select(
+      'user_id, complaint_updates, task_assignments, schedule_updates, system_alerts',
+    )
+    .single()
+  assertQuerySucceeded(error)
+  return notificationPreferencesSchema.parse(data)
 }
 
 export async function markCitizenNotificationRead(
@@ -719,7 +1144,12 @@ export function subscribeToUserNotifications(
 
 export function subscribeToAuthorizedTable(
   channelName: string,
-  table: 'complaints' | 'collection_tasks' | 'notifications',
+  table:
+    | 'complaints'
+    | 'collection_tasks'
+    | 'notifications'
+    | 'worker_locations'
+    | 'smart_bins',
   onChange: () => void,
   filter?: string,
 ): () => void {
@@ -739,6 +1169,42 @@ export function subscribeToAuthorizedTable(
   }
 }
 
+export async function uploadCitizenAvatar(userId: string, file: File): Promise<string> {
+  avatarFileSchema.parse(file)
+  const validUserId = z.string().uuid().parse(userId)
+  const safeName = file.name
+    .normalize('NFKD')
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^[.-]+/, '')
+    .slice(0, 80)
+  const path = `users/${validUserId}/${crypto.randomUUID()}-${safeName || 'avatar'}`
+  const client = getSupabaseClient()
+
+  const { error: uploadError } = await client.storage
+    .from(PROFILE_AVATARS_BUCKET)
+    .upload(path, file, { contentType: file.type, upsert: false })
+  assertQuerySucceeded(uploadError)
+
+  const { error: profileError } = await client
+    .from('profiles')
+    .update({ avatar_path: path })
+    .eq('id', validUserId)
+  assertQuerySucceeded(profileError)
+
+  return path
+}
+
+export async function getCitizenAvatarSignedUrl(
+  avatarPath: string | null | undefined,
+): Promise<string | null> {
+  if (!avatarPath) return null
+  const { data, error } = await getSupabaseClient()
+    .storage.from(PROFILE_AVATARS_BUCKET)
+    .createSignedUrl(avatarPath, 1800)
+  if (error) return null
+  return data.signedUrl
+}
+
 export async function updateCitizenProfile(input: {
   userId: string
   fullName: string
@@ -754,7 +1220,7 @@ export async function updateCitizenProfile(input: {
     })
     .eq('id', input.userId)
     .select(
-      'id, full_name, email, phone, address, ward_id, role, account_status, created_at',
+      'id, full_name, email, phone, address, ward_id, avatar_path, home_latitude, home_longitude, home_accuracy_m, ward_verified, role, account_status, created_at',
     )
     .maybeSingle()
 

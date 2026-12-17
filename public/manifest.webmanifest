@@ -1,0 +1,19 @@
+{
+  "name": "CleanCity | Smart Ward-Wise Waste Management",
+  "short_name": "CleanCity",
+  "description": "Smart ward-wise public waste management with real GPS reporting, worker tracking, QR bin scanning, and municipal analytics.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f4faf6",
+  "theme_color": "#0a7a4b",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

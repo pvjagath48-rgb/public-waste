@@ -4,6 +4,7 @@ import {
   CalendarDays,
   ClipboardList,
   LayoutDashboard,
+  MapPinned,
   Menu,
   Plus,
   Recycle,
@@ -12,14 +13,18 @@ import {
   X,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { SignOutButton } from '../../components/auth/SignOutButton.tsx'
+import { BrandMark } from '../../components/common/BrandMark.tsx'
+import { WorkspaceControls } from '../../components/common/WorkspaceControls.tsx'
 import { Button } from '../../components/ui/Button.tsx'
 import { ErrorState } from '../../components/ui/ErrorState.tsx'
-import { LoadingState } from '../../components/ui/Spinner.tsx'
 import { Notification } from '../../components/ui/Notification.tsx'
 import { PageHeader } from '../../components/ui/PageHeader.tsx'
+import { LoadingState } from '../../components/ui/Spinner.tsx'
+import { useLanguage } from '../../context/languageContext.ts'
 import { useAuth } from '../../context/useAuth.ts'
+import { useMobileDrawer } from '../../hooks/useMobileDrawer.ts'
 import { getFriendlyAuthError } from '../../services/authErrors.ts'
 import {
   getCitizenDashboardSummary,
@@ -34,26 +39,20 @@ import { CitizenOverview } from '../../components/dashboard/citizen/CitizenOverv
 import { CitizenProfile } from '../../components/dashboard/citizen/CitizenProfile.tsx'
 import { CitizenReportForm } from '../../components/dashboard/citizen/CitizenReportForm.tsx'
 import { CitizenSchedules } from '../../components/dashboard/citizen/CitizenSchedules.tsx'
+import { CitizenTracking } from '../../components/dashboard/citizen/CitizenTracking.tsx'
+import { CitizenWardMap } from '../../components/dashboard/citizen/CitizenWardMap.tsx'
 
 type CitizenSection =
   | 'overview'
   | 'report'
   | 'complaints'
+  | 'tracking'
+  | 'ward_map'
   | 'details'
   | 'schedules'
   | 'feedback'
   | 'notifications'
   | 'profile'
-
-const navigation = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'report', label: 'Report waste', icon: Plus },
-  { id: 'complaints', label: 'My complaints', icon: ClipboardList },
-  { id: 'schedules', label: 'Collection schedules', icon: CalendarDays },
-  { id: 'feedback', label: 'Feedback', icon: UsersRound },
-  { id: 'notifications', label: 'Notifications', icon: Bell },
-  { id: 'profile', label: 'My profile', icon: UserRound },
-] as const
 
 const sectionInfo: Record<
   Exclude<CitizenSection, 'details'>,
@@ -65,12 +64,23 @@ const sectionInfo: Record<
   },
   report: {
     title: 'Report waste',
-    description: 'Share accurate details so the right collection team can respond.',
+    description:
+      'Capture device GPS, scan a bin QR code, or classify waste to alert your ward team.',
   },
   complaints: {
     title: 'My complaints',
     description:
       'Search your reports and follow their progress from submission to resolution.',
+  },
+  tracking: {
+    title: 'Complaint Tracking',
+    description:
+      'Follow every complaint through verification, worker assignment, collection, and resolution.',
+  },
+  ward_map: {
+    title: 'GPS Map',
+    description:
+      'Explore ward boundaries, track complaint pins, locate nearby bins, and view GPS accuracy circles.',
   },
   schedules: {
     title: 'Collection schedules',
@@ -86,7 +96,8 @@ const sectionInfo: Record<
   },
   profile: {
     title: 'My profile',
-    description: 'Manage the contact details associated with your citizen account.',
+    description:
+      'Manage your contact details and residential ward associated with your citizen account.',
   },
 }
 
@@ -98,9 +109,19 @@ interface SummaryState {
 
 export function CitizenPage() {
   const { session, profile, refreshProfile } = useAuth()
+  const { t } = useLanguage()
   const reduceMotion = useReducedMotion()
+  const [searchParams] = useSearchParams()
   const userId = session?.user.id
-  const [section, setSection] = useState<CitizenSection>('overview')
+
+  const initialTab = searchParams.get('tab')
+  const initialBin = searchParams.get('bin')
+  const [selectedBinForReport, setSelectedBinForReport] = useState<string | null>(
+    initialBin,
+  )
+  const [section, setSection] = useState<CitizenSection>(
+    initialTab === 'report' || initialBin ? 'report' : 'overview',
+  )
   const [selectedComplaintId, setSelectedComplaintId] = useState<string | null>(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
@@ -115,6 +136,22 @@ export function CitizenPage() {
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const profileButtonRef = useRef<HTMLButtonElement>(null)
   const summaryKey = `${userId ?? 'no-user'}:${summaryRevision}`
+
+  const navigation = useMemo(
+    () =>
+      [
+        { id: 'overview', label: t('overview'), icon: LayoutDashboard },
+        { id: 'report', label: t('reportWaste'), icon: Plus },
+        { id: 'complaints', label: t('myComplaints'), icon: ClipboardList },
+        { id: 'tracking', label: t('complaintTracking'), icon: ClipboardList },
+        { id: 'ward_map', label: t('gpsMap'), icon: MapPinned },
+        { id: 'schedules', label: t('collectionSchedules'), icon: CalendarDays },
+        { id: 'feedback', label: t('feedback'), icon: UsersRound },
+        { id: 'notifications', label: t('notifications'), icon: Bell },
+        { id: 'profile', label: t('myProfile'), icon: UserRound },
+      ] as const,
+    [t],
+  )
 
   useEffect(() => {
     if (!userId) return
@@ -149,46 +186,12 @@ export function CitizenPage() {
     return () => document.removeEventListener('keydown', handleEscape)
   }, [profileMenuOpen])
 
-  useEffect(() => {
-    if (!mobileMenuOpen) return
-
-    const menuButton = menuButtonRef.current
-    const drawer = document.getElementById('citizen-mobile-navigation')
-    const firstFocusable = drawer?.querySelector<HTMLElement>(
-      'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
-    )
-    firstFocusable?.focus()
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        setMobileMenuOpen(false)
-        return
-      }
-      if (event.key !== 'Tab' || !drawer) return
-
-      const focusableElements = drawer.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
-      )
-      const firstElement = focusableElements.item(0)
-      const lastElement = focusableElements.item(focusableElements.length - 1)
-      if (event.shiftKey && document.activeElement === firstElement) {
-        event.preventDefault()
-        lastElement?.focus()
-      } else if (!event.shiftKey && document.activeElement === lastElement) {
-        event.preventDefault()
-        firstElement?.focus()
-      }
-    }
-
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.body.style.overflow = previousOverflow
-      document.removeEventListener('keydown', handleKeyDown)
-      menuButton?.focus()
-    }
-  }, [mobileMenuOpen])
+  useMobileDrawer({
+    isOpen: mobileMenuOpen,
+    onClose: () => setMobileMenuOpen(false),
+    drawerId: 'citizen-mobile-navigation',
+    triggerRef: menuButtonRef,
+  })
 
   const summary = summaryState?.key === summaryKey ? summaryState.summary : null
   const summaryError = summaryState?.key === summaryKey ? summaryState.error : null
@@ -199,7 +202,7 @@ export function CitizenPage() {
       ? {
           title: 'Complaint details',
           description:
-            'Review the report, status history, and authorized resolution information.',
+            'Review the report, GPS coordinates, status history, and resolution proof.',
         }
       : sectionInfo[section]
 
@@ -241,7 +244,7 @@ export function CitizenPage() {
     setToast({
       tone: 'success',
       title: 'Profile updated',
-      message: 'Your contact information has been saved.',
+      message: 'Your contact information and ward have been saved.',
     })
   }, [])
 
@@ -268,21 +271,22 @@ export function CitizenPage() {
   const activeSection = section === 'details' ? 'complaints' : section
 
   return (
-    <div className="bg-void min-h-screen text-white lg:pl-[17rem]">
-      <aside className="border-line bg-abyss/95 fixed inset-y-0 left-0 z-40 hidden w-[17rem] flex-col border-r px-5 py-6 backdrop-blur-xl lg:flex">
-        <CitizenBrand />
+    <div className="bg-void text-ink min-h-screen lg:pl-[17rem]">
+      <aside className="border-line bg-panel/95 fixed inset-y-0 left-0 z-40 hidden w-[17rem] flex-col border-r px-5 py-6 backdrop-blur-xl lg:flex">
+        <BrandMark subtitle="Citizen services" />
         <CitizenNavigation
           activeSection={activeSection}
+          navigation={navigation}
           notificationCount={unreadCount}
           onSelect={selectSection}
         />
-        <div className="border-line bg-panel mt-auto rounded-2xl border p-4">
+        <div className="border-line bg-abyss mt-auto rounded-2xl border p-4">
           <div className="flex items-center gap-2">
             <Recycle aria-hidden="true" className="text-neon" size={16} />
-            <span className="text-xs font-semibold text-white">Community impact</span>
+            <span className="text-ink text-xs font-semibold">Community impact</span>
           </div>
           <p className="text-muted mt-2 text-xs leading-5">
-            Every verified report helps city teams understand where service is needed.
+            GPS-verified reports route directly to your assigned ward team.
           </p>
         </div>
       </aside>
@@ -291,7 +295,7 @@ export function CitizenPage() {
         {mobileMenuOpen && (
           <motion.div
             animate={{ opacity: 1 }}
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm lg:hidden"
+            className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm lg:hidden"
             exit={{ opacity: 0 }}
             initial={{ opacity: 0 }}
             onClick={() => setMobileMenuOpen(false)}
@@ -302,7 +306,7 @@ export function CitizenPage() {
               animate={{ x: 0 }}
               aria-label="Citizen navigation"
               aria-modal="true"
-              className="border-line bg-abyss flex h-full w-[min(21rem,88vw)] flex-col border-r p-5 shadow-2xl shadow-black/50"
+              className="border-line bg-panel flex h-full w-[min(21rem,88vw)] flex-col border-r p-5 shadow-2xl"
               exit={{ x: reduceMotion ? 0 : '-100%' }}
               id="citizen-mobile-navigation"
               initial={{ x: reduceMotion ? 0 : '-100%' }}
@@ -311,10 +315,10 @@ export function CitizenPage() {
               transition={{ duration: reduceMotion ? 0 : 0.24, ease: 'easeOut' }}
             >
               <div className="flex items-center justify-between">
-                <CitizenBrand />
+                <BrandMark subtitle="Citizen services" />
                 <button
                   aria-label="Close navigation menu"
-                  className="border-line text-mist flex size-10 items-center justify-center rounded-xl border hover:text-white"
+                  className="border-line text-mist hover:text-ink flex size-10 items-center justify-center rounded-xl border"
                   onClick={() => setMobileMenuOpen(false)}
                   type="button"
                 >
@@ -323,6 +327,7 @@ export function CitizenPage() {
               </div>
               <CitizenNavigation
                 activeSection={activeSection}
+                navigation={navigation}
                 notificationCount={unreadCount}
                 onSelect={selectSection}
               />
@@ -331,13 +336,13 @@ export function CitizenPage() {
         )}
       </AnimatePresence>
 
-      <header className="border-line/80 bg-void/85 sticky top-0 z-30 border-b px-4 backdrop-blur-xl sm:px-7 lg:px-10">
-        <div className="flex min-h-[4.5rem] items-center gap-3">
+      <header className="border-line/80 bg-panel/90 sticky top-0 z-30 border-b px-4 backdrop-blur-xl sm:px-7 lg:px-10">
+        <div className="flex min-h-[4.5rem] items-center gap-2 sm:gap-3">
           <button
             aria-controls="citizen-mobile-navigation"
             aria-expanded={mobileMenuOpen}
             aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            className="border-line bg-panel text-mist flex size-10 items-center justify-center rounded-xl border transition hover:text-white lg:hidden"
+            className="border-line bg-panel text-mist hover:text-ink flex size-10 items-center justify-center rounded-xl border transition lg:hidden"
             onClick={() => setMobileMenuOpen((open) => !open)}
             ref={menuButtonRef}
             type="button"
@@ -346,12 +351,13 @@ export function CitizenPage() {
           </button>
           <div className="min-w-0 flex-1">
             <p className="text-muted hidden text-[0.63rem] font-semibold tracking-[0.16em] uppercase sm:block">
-              Citizen workspace
+              {t('citizenPortal')}
             </p>
-            <p className="font-display truncate text-base font-semibold text-white sm:mt-0.5 sm:text-lg">
+            <p className="font-display text-ink truncate text-base font-semibold sm:mt-0.5 sm:text-lg">
               {currentSection.title}
             </p>
           </div>
+          <WorkspaceControls />
           <button
             aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`}
             className="border-line bg-panel text-mist hover:border-neon/30 hover:text-neon relative flex size-10 items-center justify-center rounded-xl border transition"
@@ -360,7 +366,7 @@ export function CitizenPage() {
           >
             <Bell aria-hidden="true" size={18} />
             {unreadCount > 0 && (
-              <span className="bg-neon text-abyss absolute -top-1 -right-1 flex min-w-5 items-center justify-center rounded-full px-1 text-[0.62rem] font-bold">
+              <span className="bg-neon text-void absolute -top-1 -right-1 flex min-w-5 items-center justify-center rounded-full px-1 text-[0.62rem] font-bold">
                 {unreadCount > 99 ? '99+' : unreadCount}
               </span>
             )}
@@ -381,7 +387,7 @@ export function CitizenPage() {
             {profileMenuOpen && (
               <div
                 aria-label="Profile actions"
-                className="border-line bg-panel absolute top-12 right-0 z-50 grid w-64 gap-3 rounded-2xl border p-4 shadow-xl shadow-black/40"
+                className="border-line bg-panel absolute top-12 right-0 z-50 grid w-64 gap-3 rounded-2xl border p-4 shadow-xl"
                 id="citizen-profile-menu"
                 role="dialog"
               >
@@ -389,7 +395,7 @@ export function CitizenPage() {
                   <p className="text-muted text-[0.62rem] font-semibold tracking-wide uppercase">
                     Signed in as
                   </p>
-                  <p className="mt-1 truncate text-sm font-semibold text-white">
+                  <p className="text-ink mt-1 truncate text-sm font-semibold">
                     {profile.full_name ?? 'Citizen'}
                   </p>
                   <p className="text-muted mt-1 truncate text-xs">{profile.email}</p>
@@ -437,6 +443,7 @@ export function CitizenPage() {
                 <LoadingState label="Loading your dashboard totals" />
               ) : (
                 <CitizenOverview
+                  userId={userId}
                   onOpenComplaint={openComplaint}
                   onReport={() => selectSection('report')}
                   onViewComplaints={() => selectSection('complaints')}
@@ -445,6 +452,7 @@ export function CitizenPage() {
               ))}
             {section === 'report' && (
               <CitizenReportForm
+                initialBinCode={selectedBinForReport}
                 onEditProfile={() => selectSection('profile')}
                 onSubmitted={handleComplaintSubmitted}
                 profile={profile}
@@ -453,6 +461,20 @@ export function CitizenPage() {
             )}
             {section === 'complaints' && (
               <CitizenComplaints onOpenComplaint={openComplaint} userId={userId} />
+            )}
+            {section === 'tracking' && (
+              <CitizenTracking onOpenComplaint={openComplaint} userId={userId} />
+            )}
+            {section === 'ward_map' && (
+              <CitizenWardMap
+                defaultWardId={profile.ward_id}
+                onOpenComplaint={openComplaint}
+                onReportBin={(binCode) => {
+                  setSelectedBinForReport(binCode)
+                  selectSection('report')
+                }}
+                userId={userId}
+              />
             )}
             {section === 'details' &&
               (selectedComplaintId ? (
@@ -507,31 +529,18 @@ export function CitizenPage() {
   )
 }
 
-function CitizenBrand() {
-  return (
-    <Link aria-label="CleanCity home" className="flex items-center gap-3" to="/">
-      <span className="border-neon/20 bg-neon/[0.08] text-neon relative flex size-10 items-center justify-center rounded-xl border">
-        <Recycle aria-hidden="true" size={21} strokeWidth={1.8} />
-        <span className="bg-neon absolute -right-0.5 -bottom-0.5 size-2 rounded-full shadow-[0_0_10px_#c4ff4d]" />
-      </span>
-      <span>
-        <span className="font-display block text-[1.05rem] font-semibold tracking-tight text-white">
-          CleanCity
-        </span>
-        <span className="text-muted mt-0.5 block text-[0.64rem] tracking-[0.15em] uppercase">
-          Citizen services
-        </span>
-      </span>
-    </Link>
-  )
-}
-
 function CitizenNavigation({
   activeSection,
+  navigation,
   notificationCount,
   onSelect,
 }: {
   activeSection: CitizenSection
+  navigation: ReadonlyArray<{
+    id: CitizenSection
+    label: string
+    icon: typeof LayoutDashboard
+  }>
   notificationCount: number
   onSelect: (section: CitizenSection) => void
 }) {
@@ -545,8 +554,8 @@ function CitizenNavigation({
           aria-current={activeSection === id ? 'page' : undefined}
           className={`group relative flex min-h-11 items-center gap-3 rounded-xl px-3 text-left text-sm font-medium transition ${
             activeSection === id
-              ? 'bg-neon/[0.08] text-neon'
-              : 'text-mist hover:bg-white/[0.04] hover:text-white'
+              ? 'bg-neon/10 text-neon'
+              : 'text-mist hover:bg-panel-soft hover:text-ink'
           }`}
           key={id}
           onClick={() => onSelect(id)}

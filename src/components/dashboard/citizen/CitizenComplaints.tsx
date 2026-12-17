@@ -27,6 +27,7 @@ import {
 
 const pageSize = 25
 const statusFilterSchema = z.enum(['all', ...complaintStatuses])
+const priorityFilterSchema = z.enum(['all', 'low', 'normal', 'high', 'urgent'])
 
 interface CitizenComplaintsProps {
   userId: string
@@ -44,13 +45,28 @@ export function CitizenComplaints({ userId, onOpenComplaint }: CitizenComplaints
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
   const [status, setStatus] = useState<ComplaintStatus | 'all'>('all')
+  const [categoryId, setCategoryId] = useState('')
+  const [priority, setPriority] = useState<'all' | 'low' | 'normal' | 'high' | 'urgent'>(
+    'all',
+  )
+  const [dateFrom, setDateFrom] = useState('')
+  const [dateTo, setDateTo] = useState('')
   const [pageState, setPageState] = useState<ComplaintPageState | null>(null)
   const [categories, setCategories] = useState<WasteCategory[]>([])
   const [categoryError, setCategoryError] = useState<string | null>(null)
   const [categoryRevision, setCategoryRevision] = useState(0)
   const [loadingMore, setLoadingMore] = useState(false)
   const [reloadVersion, setReloadVersion] = useState(0)
-  const queryKey = JSON.stringify([userId, debouncedSearch, status, reloadVersion])
+  const queryKey = JSON.stringify([
+    userId,
+    debouncedSearch,
+    status,
+    categoryId,
+    priority,
+    dateFrom,
+    dateTo,
+    reloadVersion,
+  ])
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search), 250)
@@ -76,6 +92,10 @@ export function CitizenComplaints({ userId, onOpenComplaint }: CitizenComplaints
     void listCitizenComplaints(userId, {
       search: debouncedSearch,
       status,
+      categoryId,
+      priority,
+      dateFrom,
+      dateTo,
       offset: 0,
       limit: pageSize,
     })
@@ -102,7 +122,7 @@ export function CitizenComplaints({ userId, onOpenComplaint }: CitizenComplaints
     return () => {
       active = false
     }
-  }, [debouncedSearch, queryKey, status, userId])
+  }, [categoryId, dateFrom, dateTo, debouncedSearch, priority, queryKey, status, userId])
 
   useEffect(
     () =>
@@ -129,7 +149,7 @@ export function CitizenComplaints({ userId, onOpenComplaint }: CitizenComplaints
         header: 'Complaint ID',
         cell: (complaint) => (
           <button
-            className="text-neon text-left text-xs font-semibold hover:text-white"
+            className="text-neon hover:text-ink text-left text-xs font-semibold"
             onClick={() => onOpenComplaint(complaint.id)}
             type="button"
           >
@@ -142,7 +162,7 @@ export function CitizenComplaints({ userId, onOpenComplaint }: CitizenComplaints
         header: 'Title',
         cell: (complaint) => (
           <button
-            className="hover:text-neon max-w-56 truncate text-left font-medium text-white"
+            className="hover:text-neon text-ink max-w-56 truncate text-left font-medium"
             onClick={() => onOpenComplaint(complaint.id)}
             type="button"
           >
@@ -155,6 +175,11 @@ export function CitizenComplaints({ userId, onOpenComplaint }: CitizenComplaints
         header: 'Category',
         cell: (complaint) =>
           categoryNames.get(complaint.category_id) ?? 'Unavailable category',
+      },
+      {
+        key: 'priority',
+        header: 'Priority',
+        cell: (complaint) => <span className="capitalize">{complaint.priority}</span>,
       },
       {
         key: 'date',
@@ -192,6 +217,10 @@ export function CitizenComplaints({ userId, onOpenComplaint }: CitizenComplaints
       const result = await listCitizenComplaints(userId, {
         search: debouncedSearch,
         status,
+        categoryId,
+        priority,
+        dateFrom,
+        dateTo,
         offset: currentPage.complaints.length,
         limit: pageSize,
       })
@@ -205,14 +234,24 @@ export function CitizenComplaints({ userId, onOpenComplaint }: CitizenComplaints
     } finally {
       setLoadingMore(false)
     }
-  }, [currentPage, debouncedSearch, loadingMore, status, userId])
+  }, [
+    categoryId,
+    currentPage,
+    dateFrom,
+    dateTo,
+    debouncedSearch,
+    loadingMore,
+    priority,
+    status,
+    userId,
+  ])
 
   const retry = useCallback(() => setReloadVersion((version) => version + 1), [])
 
   return (
     <div className="grid gap-5">
-      <Card>
-        <div className="grid gap-4 md:grid-cols-[1fr_13rem]">
+      <Card className="grid gap-4">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <TextField
             autoComplete="off"
             label="Search complaints"
@@ -235,7 +274,68 @@ export function CitizenComplaints({ userId, onOpenComplaint }: CitizenComplaints
             ]}
             value={status}
           />
+          <SelectField
+            label="Category"
+            onChange={(event) => setCategoryId(event.currentTarget.value)}
+            options={[
+              { label: 'All categories', value: '' },
+              ...categories.map((cat) => ({ label: cat.name, value: cat.id })),
+            ]}
+            value={categoryId}
+          />
+          <SelectField
+            label="Priority"
+            onChange={(event) =>
+              setPriority(priorityFilterSchema.parse(event.currentTarget.value))
+            }
+            options={[
+              { label: 'All priorities', value: 'all' },
+              { label: 'Low', value: 'low' },
+              { label: 'Normal', value: 'normal' },
+              { label: 'High', value: 'high' },
+              { label: 'Urgent', value: 'urgent' },
+            ]}
+            value={priority}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <TextField
+              label="From"
+              onChange={(event) => setDateFrom(event.currentTarget.value)}
+              type="date"
+              value={dateFrom}
+            />
+            <TextField
+              label="To"
+              onChange={(event) => setDateTo(event.currentTarget.value)}
+              type="date"
+              value={dateTo}
+            />
+          </div>
         </div>
+        {(search ||
+          status !== 'all' ||
+          categoryId ||
+          priority !== 'all' ||
+          dateFrom ||
+          dateTo) && (
+          <div className="flex justify-end">
+            <Button
+              onClick={() => {
+                setSearch('')
+                setStatus('all')
+                setCategoryId('')
+                setPriority('all')
+                setDateFrom('')
+                setDateTo('')
+              }}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              Clear complaint filters
+            </Button>
+          </div>
+        )}
       </Card>
 
       {categoryError && (
@@ -253,7 +353,7 @@ export function CitizenComplaints({ userId, onOpenComplaint }: CitizenComplaints
           (complaint) => complaint.latitude !== null && complaint.longitude !== null,
         ) && (
           <Card>
-            <h2 className="font-display text-lg font-semibold text-white">
+            <h2 className="font-display text-ink text-lg font-semibold">
               My complaint locations
             </h2>
             <p className="text-muted mt-1 text-sm">
@@ -304,10 +404,10 @@ export function CitizenComplaints({ userId, onOpenComplaint }: CitizenComplaints
           <div className="flex items-center justify-between gap-3 px-5 py-4 sm:px-6">
             <p className="text-mist text-sm">
               Showing{' '}
-              <span className="font-semibold text-white">
+              <span className="text-ink font-semibold">
                 {currentPage.complaints.length}
               </span>{' '}
-              of <span className="font-semibold text-white">{currentPage.total}</span>
+              of <span className="text-ink font-semibold">{currentPage.total}</span>
             </p>
             {currentPage.total > currentPage.complaints.length && (
               <Button

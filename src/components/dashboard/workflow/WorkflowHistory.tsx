@@ -15,7 +15,7 @@ function formatEventDate(value: string): string {
 export function StatusHistory({ events }: { events: WorkflowHistoryEntry[] }) {
   return (
     <Card>
-      <h3 className="font-display text-lg font-semibold text-white">Status history</h3>
+      <h3 className="font-display text-ink text-lg font-semibold">Status history</h3>
       {events.length ? (
         <ol className="mt-4 grid gap-3">
           {events.map((event) => (
@@ -54,9 +54,7 @@ export function StatusHistory({ events }: { events: WorkflowHistoryEntry[] }) {
 export function AssignmentHistory({ events }: { events: AssignmentHistoryEntry[] }) {
   return (
     <Card>
-      <h3 className="font-display text-lg font-semibold text-white">
-        Assignment history
-      </h3>
+      <h3 className="font-display text-ink text-lg font-semibold">Assignment history</h3>
       {events.length ? (
         <ol className="mt-4 grid gap-3">
           {events.map((event) => (

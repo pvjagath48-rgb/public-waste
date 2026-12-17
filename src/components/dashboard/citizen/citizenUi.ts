@@ -8,9 +8,11 @@ export function formatComplaintStatus(status: ComplaintStatus): string {
 
 export function getComplaintStatusTone(status: ComplaintStatus): StatusTone {
   if (status === 'resolved') return 'success'
-  if (status === 'rejected' || status === 'cancelled') return 'danger'
+  if (status === 'rejected' || status === 'cancelled' || status === 'reopened')
+    return 'danger'
   if (status === 'in_progress') return 'info'
-  if (status === 'assigned' || status === 'verified') return 'warning'
+  if (status === 'under_review' || status === 'assigned' || status === 'verified')
+    return 'warning'
   return 'neutral'
 }
 

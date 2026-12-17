@@ -66,7 +66,7 @@ export function ForgotPasswordPage() {
           Send reset link
         </Button>
         <p className="text-center text-sm">
-          <Link className="text-neon font-medium hover:text-white" to="/login">
+          <Link className="text-neon hover:text-ink font-medium" to="/login">
             Return to sign in
           </Link>
         </p>

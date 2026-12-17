@@ -44,7 +44,7 @@ export function DataTable<Row>({
             {rows.length ? (
               rows.map((row) => (
                 <tr
-                  className="transition-colors hover:bg-white/[0.025]"
+                  className="hover:bg-panel-soft/45 transition-colors"
                   key={getRowKey(row)}
                 >
                   {columns.map((column) => (

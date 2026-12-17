@@ -1,4 +1,5 @@
 import { motion, useReducedMotion } from 'framer-motion'
+import { useEffect, useState } from 'react'
 import {
   ArrowUpRight,
   CheckCircle2,
@@ -20,8 +21,13 @@ import type {
   ComplaintRecord,
   DashboardSummary,
 } from '../../../services/citizenService.ts'
+import {
+  getCitizenWardStatistics,
+  type CitizenWardStatistics,
+} from '../../../services/citizenService.ts'
 
 interface CitizenOverviewProps {
+  userId: string
   summary: DashboardSummary
   onReport: () => void
   onOpenComplaint: (complaintId: string) => void
@@ -29,12 +35,27 @@ interface CitizenOverviewProps {
 }
 
 export function CitizenOverview({
+  userId,
   summary,
   onReport,
   onOpenComplaint,
   onViewComplaints,
 }: CitizenOverviewProps) {
   const reduceMotion = useReducedMotion()
+  const [wardStats, setWardStats] = useState<CitizenWardStatistics | null>(null)
+  useEffect(() => {
+    let active = true
+    void getCitizenWardStatistics()
+      .then((stats) => {
+        if (active) setWardStats(stats)
+      })
+      .catch(() => {
+        if (active) setWardStats(null)
+      })
+    return () => {
+      active = false
+    }
+  }, [userId])
   const stats = [
     {
       label: 'Total complaints',
@@ -47,7 +68,7 @@ export function CitizenOverview({
       label: 'In progress',
       value: summary.inProgress,
       icon: LoaderCircle,
-      color: 'text-sky-200',
+      color: 'text-info',
     },
     {
       label: 'Resolved',
@@ -59,19 +80,20 @@ export function CitizenOverview({
 
   return (
     <div className="grid gap-6">
-      <div className="border-line relative overflow-hidden rounded-3xl border bg-[radial-gradient(ellipse_at_top_right,rgba(156,255,86,0.12),transparent_44%),linear-gradient(130deg,#101912,#0c100e_70%)] px-6 py-7 sm:px-8 sm:py-9">
+      <div className="border-emerald/25 relative overflow-hidden rounded-3xl border bg-[linear-gradient(130deg,#065a37,#0a7a4b_72%)] px-6 py-7 text-white sm:px-8 sm:py-9">
         <div className="relative z-10 max-w-2xl">
-          <p className="text-neon text-[0.65rem] font-semibold tracking-[0.18em] uppercase">
+          <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-emerald-100 uppercase">
             CITIZEN DASHBOARD
           </p>
           <h2 className="font-display mt-3 text-3xl font-semibold tracking-[-0.05em] text-white sm:text-4xl">
             Cleaner neighborhoods start here.
           </h2>
-          <p className="text-mist mt-3 max-w-xl text-sm leading-6">
-            Report an issue, follow its progress, and help your community stay informed.
+          <p className="mt-3 max-w-xl text-sm leading-6 text-emerald-50">
+            Report an issue with real GPS, follow its progress, and help your community
+            stay informed.
           </p>
           <Button
-            className="mt-6"
+            className="mt-6 !border-white/25 !bg-white !text-[#065a37] hover:!bg-emerald-50"
             leadingIcon={<Plus aria-hidden="true" size={16} />}
             onClick={onReport}
           >
@@ -100,7 +122,7 @@ export function CitizenOverview({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-muted text-xs font-medium">{label}</p>
-                  <p className="font-display mt-3 text-3xl font-semibold tracking-tight text-white">
+                  <p className="font-display text-ink mt-3 text-3xl font-semibold tracking-tight">
                     {value.toLocaleString()}
                   </p>
                 </div>
@@ -113,13 +135,54 @@ export function CitizenOverview({
         ))}
       </div>
 
+      {wardStats && (
+        <Card>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="eyebrow">PUBLIC WARD STATISTICS · LAST 30 DAYS</p>
+              <h3 className="font-display text-ink mt-1 text-lg font-semibold">
+                Ward {wardStats.wardNumber} · {wardStats.wardName}
+              </h3>
+            </div>
+            <StatusBadge tone="info">Community view</StatusBadge>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div className="border-line rounded-xl border p-3">
+              <p className="text-muted text-xs">Reports</p>
+              <p className="text-ink mt-1 text-xl font-semibold">
+                {wardStats.complaints30d}
+              </p>
+            </div>
+            <div className="border-line rounded-xl border p-3">
+              <p className="text-muted text-xs">Resolved</p>
+              <p className="text-ink mt-1 text-xl font-semibold">
+                {wardStats.resolved30d}
+              </p>
+            </div>
+            <div className="border-line rounded-xl border p-3">
+              <p className="text-muted text-xs">Collected</p>
+              <p className="text-ink mt-1 text-xl font-semibold">
+                {wardStats.collectedKg.toLocaleString()} kg
+              </p>
+            </div>
+          </div>
+          <p className="text-muted mt-3 text-xs">
+            Ward cleanliness score:{' '}
+            {wardStats.cleanlinessScore === null
+              ? 'Awaiting enough records'
+              : `${wardStats.cleanlinessScore} / 100`}
+            . Values are anonymized aggregates from Supabase.
+          </p>
+        </Card>
+      )}
+
       <Card className="p-0">
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-5 sm:px-6">
           <div>
             <p className="text-muted text-[0.63rem] font-semibold tracking-[0.16em] uppercase">
               ACTIVITY
             </p>
-            <h3 className="font-display mt-1 text-lg font-semibold text-white">
+            <h3 className="font-display text-ink mt-1 text-lg font-semibold">
               Recent complaints
             </h3>
           </div>
@@ -148,7 +211,7 @@ export function CitizenOverview({
           <div className="divide-line divide-y">
             {summary.recentComplaints.map((complaint: ComplaintRecord) => (
               <button
-                className="flex w-full flex-wrap items-center justify-between gap-3 px-5 py-4 text-left transition hover:bg-white/[0.025] sm:px-6"
+                className="hover:bg-panel-soft/45 flex w-full flex-wrap items-center justify-between gap-3 px-5 py-4 text-left transition sm:px-6"
                 key={complaint.id}
                 onClick={() => onOpenComplaint(complaint.id)}
                 type="button"
@@ -157,7 +220,7 @@ export function CitizenOverview({
                   <span className="text-neon block text-[0.65rem] font-semibold tracking-wide">
                     {complaint.complaint_number}
                   </span>
-                  <span className="mt-1 block truncate text-sm font-medium text-white">
+                  <span className="text-ink mt-1 block truncate text-sm font-medium">
                     {complaint.title}
                   </span>
                   <span className="text-muted mt-1 block text-xs">

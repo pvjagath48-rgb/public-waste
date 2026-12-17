@@ -1,7 +1,11 @@
 import type { Session, User } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { getSupabaseClient } from '../lib/supabase.ts'
-import type { UserRole } from '../types/waste.ts'
+import { stopActiveWorkerLocationTracking } from './gpsService.ts'
+import { type UserRole } from '../types/waste.ts'
+import { getDashboardPath } from '../utils/rbac.ts'
+
+export { getDashboardPath }
 
 export interface SignUpResult {
   user: User | null
@@ -14,6 +18,10 @@ export interface RegistrationDetails {
   phone: string
   password: string
   address: string
+  wardId?: string | null
+  homeLatitude?: number | null
+  homeLongitude?: number | null
+  homeAccuracyMeters?: number | null
 }
 
 export interface UserProfile {
@@ -23,19 +31,21 @@ export interface UserProfile {
   phone: string | null
   address: string | null
   ward_id: string | null
+  avatar_path?: string | null
+  home_latitude?: number | null
+  home_longitude?: number | null
+  home_accuracy_m?: number | null
+  ward_verified?: boolean
   role: UserRole
   account_status: 'active' | 'suspended' | 'disabled'
   created_at: string
+  assigned_ward_ids?: string[]
 }
 
 export interface RegistrationWard {
   id: string
   ward_number: number
   ward_name: string
-}
-
-export function getDashboardPath(role: UserRole): string {
-  return `/${role}/dashboard`
 }
 
 const userProfileSchema = z.object({
@@ -45,7 +55,12 @@ const userProfileSchema = z.object({
   phone: z.string().nullable(),
   address: z.string().nullable(),
   ward_id: z.string().uuid().nullable(),
-  role: z.enum(['citizen', 'worker', 'admin']),
+  avatar_path: z.string().nullable().optional().default(null),
+  home_latitude: z.number().nullable().optional().default(null),
+  home_longitude: z.number().nullable().optional().default(null),
+  home_accuracy_m: z.number().nullable().optional().default(null),
+  ward_verified: z.boolean().optional().default(false),
+  role: z.enum(['citizen', 'worker', 'ward_admin', 'super_admin', 'admin']),
   account_status: z.enum(['active', 'suspended', 'disabled']),
   created_at: z.string(),
 })
@@ -77,16 +92,33 @@ export async function signInWithPassword(email: string, password: string): Promi
 export async function signUpWithPassword(
   details: RegistrationDetails,
 ): Promise<SignUpResult> {
+  const metadata: Record<string, string> = {
+    full_name: details.fullName,
+    phone: details.phone,
+    address: details.address,
+  }
+  if (details.wardId) {
+    metadata.ward_id = details.wardId
+  }
+  if (
+    details.homeLatitude != null &&
+    details.homeLongitude != null &&
+    Number.isFinite(details.homeLatitude) &&
+    Number.isFinite(details.homeLongitude)
+  ) {
+    metadata.home_latitude = String(details.homeLatitude)
+    metadata.home_longitude = String(details.homeLongitude)
+    if (details.homeAccuracyMeters != null) {
+      metadata.home_accuracy_m = String(Math.round(details.homeAccuracyMeters))
+    }
+  }
+
   const { data, error } = await getSupabaseClient().auth.signUp({
     email: details.email,
     password: details.password,
     options: {
-      emailRedirectTo: getEmailRedirectUrl('/login'),
-      data: {
-        full_name: details.fullName,
-        phone: details.phone,
-        address: details.address,
-      },
+      emailRedirectTo: getEmailRedirectUrl('/login/citizen'),
+      data: metadata,
     },
   })
 
@@ -99,10 +131,11 @@ export async function signUpWithPassword(
 }
 
 export async function getOwnProfile(userId: string): Promise<UserProfile> {
-  const { data, error } = await getSupabaseClient()
+  const client = getSupabaseClient()
+  const { data, error } = await client
     .from('profiles')
     .select(
-      'id, full_name, email, phone, address, ward_id, role, account_status, created_at',
+      'id, full_name, email, phone, address, ward_id, avatar_path, home_latitude, home_longitude, home_accuracy_m, ward_verified, role, account_status, created_at',
     )
     .eq('id', userId)
     .maybeSingle()
@@ -114,13 +147,30 @@ export async function getOwnProfile(userId: string): Promise<UserProfile> {
     )
   }
 
-  return userProfileSchema.parse(data)
+  const parsed = userProfileSchema.parse(data)
+  if (parsed.role === 'ward_admin') {
+    const { data: wardAdminRows, error: wardError } = await client
+      .from('ward_admins')
+      .select('ward_id')
+      .eq('profile_id', parsed.id)
+    if (wardError) throw wardError
+    return {
+      ...parsed,
+      assigned_ward_ids: z
+        .array(z.object({ ward_id: z.string().uuid() }))
+        .parse(wardAdminRows ?? [])
+        .map((row) => row.ward_id),
+    }
+  }
+
+  return parsed
 }
 
 export async function getRegistrationWards(): Promise<RegistrationWard[]> {
   const { data, error } = await getSupabaseClient()
     .from('wards')
     .select('id, ward_number, ward_name')
+    .eq('is_active', true)
     .order('ward_number', { ascending: true })
 
   if (error) throw error
@@ -142,6 +192,7 @@ export async function updatePassword(password: string): Promise<void> {
 }
 
 export async function signOut(): Promise<void> {
+  await stopActiveWorkerLocationTracking().catch(() => null)
   const { error } = await getSupabaseClient().auth.signOut({ scope: 'local' })
   if (error) throw error
 }

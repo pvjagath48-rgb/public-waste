@@ -20,7 +20,7 @@ export function ErrorState({
       <span className="bg-danger/10 text-danger mx-auto flex size-11 items-center justify-center rounded-xl">
         <AlertTriangle aria-hidden="true" size={20} />
       </span>
-      <h3 className="mt-4 font-semibold text-white">{title}</h3>
+      <h3 className="text-ink mt-4 font-semibold">{title}</h3>
       <p className="text-mist mx-auto mt-2 max-w-md text-sm leading-6">{description}</p>
       {onRetry && (
         <Button

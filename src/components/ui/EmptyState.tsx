@@ -13,7 +13,7 @@ export function EmptyState({ title, description, action }: EmptyStateProps) {
       <span className="border-line bg-panel-raised text-neon flex size-12 items-center justify-center rounded-2xl border">
         <Inbox aria-hidden="true" size={21} />
       </span>
-      <h3 className="font-display mt-4 text-lg font-semibold text-white">{title}</h3>
+      <h3 className="font-display text-ink mt-4 text-lg font-semibold">{title}</h3>
       <p className="text-mist mt-2 max-w-sm text-sm leading-6">{description}</p>
       {action && <div className="mt-5">{action}</div>}
     </div>

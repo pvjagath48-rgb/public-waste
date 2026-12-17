@@ -162,7 +162,7 @@ export function CitizenFeedback({ userId, onOpenComplaint }: CitizenFeedbackProp
                 <span className="text-neon text-xs font-semibold">
                   {complaint.complaint_number}
                 </span>
-                <span className="hover:text-neon mt-1 block text-sm font-semibold text-white">
+                <span className="hover:text-neon text-ink mt-1 block text-sm font-semibold">
                   {complaint.title}
                 </span>
               </button>

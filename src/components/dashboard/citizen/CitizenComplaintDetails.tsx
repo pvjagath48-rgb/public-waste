@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, ImageOff, MapPin } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, ImageOff, Lock, MapPin, RotateCcw } from 'lucide-react'
 import { format } from 'date-fns'
 import {
   getCitizenComplaintDetail,
+  reopenCitizenComplaint,
   type ComplaintDetail,
 } from '../../../services/citizenService.ts'
-import { getFriendlyAuthError } from '../../../services/authErrors.ts'
+import {
+  getFriendlyAuthError,
+  getFriendlyWorkflowError,
+} from '../../../services/authErrors.ts'
+import { buildComplaintTrackingSteps } from '../../../utils/complaintReportingRules.ts'
 import { Button } from '../../ui/Button.tsx'
 import { Card } from '../../ui/Card.tsx'
 import { EmptyState } from '../../ui/EmptyState.tsx'
@@ -30,6 +35,39 @@ interface DetailLoadState {
   key: string
   detail: ComplaintDetail | null
   error: string | null
+}
+
+function getCitizenMilestones(detail: ComplaintDetail) {
+  const statusTimes = new Map(
+    detail.timeline.map((event) => [event.new_status, event.changed_at]),
+  )
+  const timestamps = [
+    detail.complaint.created_at,
+    statusTimes.get('verified') ?? statusTimes.get('under_review') ?? null,
+    statusTimes.get('assigned') ?? null,
+    statusTimes.get('in_progress') ?? null,
+    detail.collectionRecords.find((record) => record.completed_at)?.completed_at ?? null,
+    detail.complaint.resolved_at ?? statusTimes.get('resolved') ?? null,
+  ]
+  const labels = [
+    'Complaint submitted',
+    'Complaint verified',
+    'Worker assigned',
+    'Collection started',
+    'Collection completed',
+    'Resolution verified',
+  ]
+  const firstMissing = timestamps.findIndex((timestamp) => timestamp === null)
+  return labels.map((label, index) => ({
+    label,
+    timestamp: timestamps[index],
+    state:
+      timestamps[index] !== null
+        ? 'completed'
+        : index === (firstMissing < 0 ? labels.length : firstMissing)
+          ? 'current'
+          : 'upcoming',
+  }))
 }
 
 export function CitizenComplaintDetails({
@@ -96,6 +134,7 @@ export function CitizenComplaintDetails({
       detail={current.detail}
       onBack={onBack}
       onGiveFeedback={onGiveFeedback}
+      onReload={() => setRevision((value) => value + 1)}
     />
   )
 }
@@ -104,12 +143,34 @@ function ComplaintDetailContent({
   detail,
   onBack,
   onGiveFeedback,
+  onReload,
 }: {
   detail: ComplaintDetail
   onBack: () => void
   onGiveFeedback: () => void
+  onReload: () => void
 }) {
   const { complaint } = detail
+  const [reopenReason, setReopenReason] = useState('')
+  const [reopenBusy, setReopenBusy] = useState(false)
+  const [reopenError, setReopenError] = useState<string | null>(null)
+  const [reopenMessage, setReopenMessage] = useState<string | null>(null)
+
+  async function handleReopen() {
+    setReopenError(null)
+    setReopenMessage(null)
+    setReopenBusy(true)
+    try {
+      await reopenCitizenComplaint(complaint.id, reopenReason)
+      setReopenReason('')
+      setReopenMessage('Complaint reopened and ward team notified.')
+      onReload()
+    } catch (err) {
+      setReopenError(getFriendlyWorkflowError(err))
+    } finally {
+      setReopenBusy(false)
+    }
+  }
   return (
     <div className="grid gap-5">
       <Button
@@ -127,7 +188,7 @@ function ComplaintDetailContent({
             <p className="text-neon text-xs font-semibold tracking-wide">
               {complaint.complaint_number}
             </p>
-            <h2 className="font-display mt-2 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+            <h2 className="font-display text-ink mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
               {complaint.title}
             </h2>
             <p className="text-muted mt-2 text-xs">
@@ -148,20 +209,34 @@ function ComplaintDetailContent({
             label="Submitted"
             value={formatDashboardDate(complaint.created_at)}
           />
+          <DetailFact
+            label="Observed / Incident"
+            value={format(new Date(complaint.incident_at), 'MMM d, yyyy · h:mm a')}
+          />
+          {complaint.due_at && (
+            <DetailFact
+              label="Target deadline"
+              value={format(new Date(complaint.due_at), 'MMM d, yyyy · h:mm a')}
+            />
+          )}
           <DetailFact label="Priority" value={complaint.priority} />
           <DetailFact label="Location" value={complaint.address ?? 'Not provided'} />
           {complaint.latitude !== null && complaint.longitude !== null && (
             <DetailFact
               label="Coordinates"
-              value={`${complaint.latitude.toFixed(5)}, ${complaint.longitude.toFixed(5)}`}
+              value={`${complaint.latitude.toFixed(5)}, ${complaint.longitude.toFixed(5)}${complaint.location_accuracy_m != null ? ` (±${Math.round(complaint.location_accuracy_m)} m)` : ''}`}
             />
           )}
+          <DetailFact
+            label="Ward match"
+            value={`${complaint.ward_match_method.replaceAll('_', ' ')} ${complaint.ward_verified ? '· Verified' : '· Unverified'}`}
+          />
         </div>
       </Card>
 
       {complaint.latitude !== null && complaint.longitude !== null && (
         <Card>
-          <h3 className="font-display text-lg font-semibold text-white">
+          <h3 className="font-display text-ink text-lg font-semibold">
             Complaint location
           </h3>
           <div className="mt-4">
@@ -174,6 +249,8 @@ function ComplaintDetailContent({
                   title: complaint.complaint_number,
                   description: complaint.address ?? undefined,
                   status: complaint.status,
+                  accuracyMeters: complaint.location_accuracy_m,
+                  updatedAt: complaint.created_at,
                   tone: 'citizen',
                 },
               ]}
@@ -183,7 +260,7 @@ function ComplaintDetailContent({
       )}
 
       <Card>
-        <h3 className="font-display text-lg font-semibold text-white">
+        <h3 className="font-display text-ink text-lg font-semibold">
           Report description
         </h3>
         <p className="text-mist mt-3 text-sm leading-7 whitespace-pre-wrap">
@@ -204,7 +281,7 @@ function ComplaintDetailContent({
       <Card>
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h3 className="font-display text-lg font-semibold text-white">Photographs</h3>
+            <h3 className="font-display text-ink text-lg font-semibold">Photographs</h3>
             <p className="text-muted mt-1 text-xs">
               Evidence attached to this complaint.
             </p>
@@ -260,7 +337,110 @@ function ComplaintDetailContent({
       </Card>
 
       <Card>
-        <h3 className="font-display text-lg font-semibold text-white">Status timeline</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="eyebrow">CITIZEN TRACKING TIMELINE</p>
+            <h3 className="font-display text-ink mt-1 text-lg font-semibold">
+              From report to verified resolution
+            </h3>
+          </div>
+          <span className="text-muted text-xs">Read-only authenticated updates</span>
+        </div>
+        <ol className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+          {getCitizenMilestones(detail).map((milestone) => (
+            <li
+              className={`rounded-xl border p-3 text-xs ${
+                milestone.state === 'completed'
+                  ? 'border-neon/40 bg-neon/10'
+                  : milestone.state === 'current'
+                    ? 'border-sky-500/40 bg-sky-500/10'
+                    : 'border-line bg-abyss'
+              }`}
+              key={milestone.label}
+            >
+              <div className="flex items-start gap-2">
+                <CheckCircle2
+                  aria-hidden="true"
+                  className={
+                    milestone.state === 'completed'
+                      ? 'text-neon'
+                      : milestone.state === 'current'
+                        ? 'text-sky-500'
+                        : 'text-muted'
+                  }
+                  size={14}
+                />
+                <span className="text-ink font-semibold">{milestone.label}</span>
+              </div>
+              <p className="text-muted mt-2 text-[11px]">
+                {milestone.timestamp
+                  ? format(new Date(milestone.timestamp), 'MMM d · h:mm a')
+                  : milestone.state === 'current'
+                    ? 'Current stage'
+                    : 'Pending'}
+              </p>
+            </li>
+          ))}
+        </ol>
+      </Card>
+
+      <Card className="grid gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="eyebrow">COMPLAINT TRACKING PROGRESS</p>
+            <h3 className="font-display text-ink mt-1 text-lg font-semibold">
+              Live Workflow Tracker
+            </h3>
+          </div>
+          <span className="text-muted inline-flex items-center gap-1.5 text-xs">
+            <Lock aria-hidden="true" className="text-neon" size={13} />
+            Read-only citizen view · Protected against external edits
+          </span>
+        </div>
+        <ol className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          {buildComplaintTrackingSteps(complaint.status, detail.timeline).map((step) => (
+            <li
+              className={`rounded-xl border p-3 text-xs ${
+                step.state === 'completed'
+                  ? 'border-neon/40 bg-neon/10'
+                  : step.state === 'current'
+                    ? 'border-sky-500/40 bg-sky-500/10'
+                    : step.state === 'rejected'
+                      ? 'border-danger/40 bg-danger/10'
+                      : 'border-line bg-abyss'
+              }`}
+              key={step.key}
+            >
+              <div className="flex items-center gap-1.5 font-semibold">
+                <CheckCircle2
+                  aria-hidden="true"
+                  className={
+                    step.state === 'completed'
+                      ? 'text-neon'
+                      : step.state === 'current'
+                        ? 'text-sky-500'
+                        : step.state === 'rejected'
+                          ? 'text-danger'
+                          : 'text-muted'
+                  }
+                  size={14}
+                />
+                <span className="text-ink">{step.label}</span>
+              </div>
+              <p className="text-muted mt-1 text-[11px]">
+                {step.timestamp
+                  ? format(new Date(step.timestamp), 'MMM d · h:mm a')
+                  : step.state === 'upcoming'
+                    ? 'Pending'
+                    : 'Active stage'}
+              </p>
+            </li>
+          ))}
+        </ol>
+      </Card>
+
+      <Card>
+        <h3 className="font-display text-ink text-lg font-semibold">Status timeline</h3>
         {detail.timeline.length === 0 ? (
           <p className="text-muted mt-4 text-sm">No status updates are available yet.</p>
         ) : (
@@ -303,7 +483,7 @@ function ComplaintDetailContent({
       </Card>
 
       <Card>
-        <h3 className="font-display text-lg font-semibold text-white">
+        <h3 className="font-display text-ink text-lg font-semibold">
           Collection & resolution
         </h3>
         {detail.collectionRecords.length === 0 ? (
@@ -315,7 +495,7 @@ function ComplaintDetailContent({
             {detail.collectionRecords.map((record) => (
               <div className="border-line bg-abyss rounded-xl border p-4" key={record.id}>
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-sm font-semibold text-white">
+                  <p className="text-ink text-sm font-semibold">
                     {record.waste_quantity.toLocaleString()} {record.quantity_unit}{' '}
                     collected
                   </p>
@@ -333,7 +513,7 @@ function ComplaintDetailContent({
                 <div className="mt-3 flex flex-wrap gap-3">
                   {record.beforeUrl && (
                     <a
-                      className="text-neon text-xs underline hover:text-white"
+                      className="text-neon hover:text-ink text-xs underline"
                       href={record.beforeUrl}
                       rel="noreferrer"
                       target="_blank"
@@ -343,7 +523,7 @@ function ComplaintDetailContent({
                   )}
                   {record.afterUrl && (
                     <a
-                      className="text-neon text-xs underline hover:text-white"
+                      className="text-neon hover:text-ink text-xs underline"
                       href={record.afterUrl}
                       rel="noreferrer"
                       target="_blank"
@@ -363,27 +543,78 @@ function ComplaintDetailContent({
         </p>
       </Card>
 
-      {complaint.status === 'resolved' && (
-        <Card className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h3 className="font-display text-base font-semibold text-white">
-              How did we do?
+      {(complaint.status === 'resolved' || complaint.status === 'rejected') && (
+        <Card className="grid gap-4">
+          {complaint.status === 'resolved' && (
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="font-display text-ink text-base font-semibold">
+                  How did we do?
+                </h3>
+                {detail.feedback ? (
+                  <p className="text-mist mt-1 text-sm">
+                    You rated this resolution {detail.feedback.rating} out of 5.
+                  </p>
+                ) : (
+                  <p className="text-mist mt-1 text-sm">
+                    Your feedback helps improve collection service.
+                  </p>
+                )}
+              </div>
+              {!detail.feedback && (
+                <Button onClick={onGiveFeedback} size="sm">
+                  Rate this resolution
+                </Button>
+              )}
+            </div>
+          )}
+
+          <div
+            className={complaint.status === 'resolved' ? 'border-line border-t pt-4' : ''}
+          >
+            <h3 className="font-display text-ink text-base font-semibold">
+              Issue not resolved or need another review?
             </h3>
-            {detail.feedback ? (
-              <p className="text-mist mt-1 text-sm">
-                You rated this resolution {detail.feedback.rating} out of 5.
-              </p>
-            ) : (
-              <p className="text-mist mt-1 text-sm">
-                Your feedback helps improve collection service.
+            <p className="text-muted mt-1 text-xs leading-5">
+              You can reopen this {complaint.status} complaint with a clear explanation to
+              alert the ward administrator.
+            </p>
+            {reopenError && (
+              <p className="text-danger mt-2 text-xs" role="alert">
+                {reopenError}
               </p>
             )}
+            {reopenMessage && (
+              <p className="text-neon mt-2 text-xs" role="status">
+                {reopenMessage}
+              </p>
+            )}
+            <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
+              <label className="grid gap-1.5">
+                <span className="text-mist text-xs font-medium">
+                  Reason for reopening
+                </span>
+                <input
+                  className="border-line bg-abyss text-ink h-10 rounded-xl border px-3 text-sm"
+                  maxLength={1000}
+                  onChange={(e) => setReopenReason(e.currentTarget.value)}
+                  placeholder="Describe why cleanup needs attention again"
+                  value={reopenReason}
+                />
+              </label>
+              <Button
+                disabled={reopenReason.trim().length < 3}
+                leadingIcon={<RotateCcw aria-hidden="true" size={14} />}
+                loading={reopenBusy}
+                onClick={() => void handleReopen()}
+                size="sm"
+                type="button"
+                variant="secondary"
+              >
+                Reopen complaint
+              </Button>
+            </div>
           </div>
-          {!detail.feedback && (
-            <Button onClick={onGiveFeedback} size="sm">
-              Rate this resolution
-            </Button>
-          )}
         </Card>
       )}
     </div>

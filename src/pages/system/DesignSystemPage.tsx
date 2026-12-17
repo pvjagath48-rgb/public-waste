@@ -95,7 +95,7 @@ export function DesignSystemPage() {
                   className="block h-16 rounded-xl border border-white/10"
                   style={{ backgroundColor: value }}
                 />
-                <span className="mt-3 block text-sm font-medium text-white">{name}</span>
+                <span className="text-ink mt-3 block text-sm font-medium">{name}</span>
                 <span className="text-muted mt-1 block font-mono text-[0.65rem]">
                   {token}
                 </span>
@@ -116,14 +116,14 @@ export function DesignSystemPage() {
           <Card className="grid gap-8 lg:grid-cols-[1.2fr_0.8fr]">
             <div>
               <p className="eyebrow">Display / 48–68</p>
-              <p className="font-display mt-3 text-4xl leading-[1.02] font-semibold tracking-[-0.06em] text-white sm:text-6xl">
+              <p className="font-display text-ink mt-3 text-4xl leading-[1.02] font-semibold tracking-[-0.06em] sm:text-6xl">
                 Make room for a better future.
               </p>
             </div>
             <div className="border-line space-y-5 border-t pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-7">
               <div>
                 <p className="eyebrow">Heading / 24</p>
-                <p className="font-display mt-2 text-2xl font-semibold tracking-tight text-white">
+                <p className="font-display text-ink mt-2 text-2xl font-semibold tracking-tight">
                   Built for a living city.
                 </p>
               </div>
@@ -226,7 +226,7 @@ export function DesignSystemPage() {
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="eyebrow">Interactive surface</p>
-                  <h3 className="font-display mt-3 text-lg font-semibold text-white">
+                  <h3 className="font-display text-ink mt-3 text-lg font-semibold">
                     Subtle lift on hover
                   </h3>
                 </div>
@@ -309,7 +309,7 @@ export function DesignSystemPage() {
           <Card className="overflow-hidden p-0">
             <div className="flex flex-col gap-2 px-5 py-5 sm:flex-row sm:items-end sm:justify-between sm:px-6">
               <div>
-                <p className="font-display font-semibold text-white">Table pattern</p>
+                <p className="font-display text-ink font-semibold">Table pattern</p>
                 <p className="text-muted mt-1 text-xs">
                   Static examples only · no operational records
                 </p>
@@ -341,7 +341,7 @@ export function DesignSystemPage() {
                 className="bg-neon/10 absolute -right-10 -bottom-16 size-48 rounded-full blur-3xl"
               />
               <p className="eyebrow">Animated counter · sample</p>
-              <p className="font-display mt-4 text-5xl font-semibold tracking-tight text-white">
+              <p className="font-display text-ink mt-4 text-5xl font-semibold tracking-tight">
                 <AnimatedCounter label="motion sample" suffix="%" value={42} />
               </p>
               <p className="text-mist mt-2 text-sm">
@@ -356,7 +356,7 @@ export function DesignSystemPage() {
                     <Sparkles aria-hidden="true" size={16} />
                   </span>
                   <div>
-                    <p className="text-sm font-medium text-white">Reduced motion ready</p>
+                    <p className="text-ink text-sm font-medium">Reduced motion ready</p>
                     <p className="text-muted mt-1 text-xs">
                       Scroll this section into view to preview.
                     </p>
@@ -376,7 +376,7 @@ export function DesignSystemPage() {
           <div>
             <p className="eyebrow">08 / Overlays</p>
             <h2
-              className="font-display mt-2 text-xl font-semibold text-white"
+              className="font-display text-ink mt-2 text-xl font-semibold"
               id="dialog-heading"
             >
               Dialogs and notifications.
@@ -440,7 +440,7 @@ function SectionHeading({ eyebrow, title, description, id }: SectionHeadingProps
     <div className="mb-5">
       <p className="eyebrow">{eyebrow}</p>
       <h2
-        className="font-display mt-2 text-xl font-semibold tracking-[-0.03em] text-white sm:text-2xl"
+        className="font-display text-ink mt-2 text-xl font-semibold tracking-[-0.03em] sm:text-2xl"
         id={id}
       >
         {title}

@@ -42,7 +42,7 @@ export function SelectField({
         <select
           aria-describedby={hint || error ? descriptionId : undefined}
           aria-invalid={Boolean(error)}
-          className={`bg-abyss focus:border-neon/60 focus:ring-neon/8 min-h-11 w-full appearance-none rounded-xl border px-3.5 pr-10 text-sm text-white transition outline-none focus:ring-4 disabled:cursor-not-allowed disabled:opacity-50 ${
+          className={`bg-abyss focus:border-neon/60 focus:ring-neon/8 text-ink min-h-11 w-full appearance-none rounded-xl border px-3.5 pr-10 text-sm transition outline-none focus:ring-4 disabled:cursor-not-allowed disabled:opacity-50 ${
             error ? 'border-danger/60' : 'border-line'
           } ${className}`}
           id={selectId}

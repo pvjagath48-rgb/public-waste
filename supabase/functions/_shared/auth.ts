@@ -4,11 +4,13 @@ import {
   type User,
 } from 'npm:@supabase/supabase-js@2.120.0'
 
-export type AppRole = 'citizen' | 'worker' | 'admin'
+export type AppRole = 'citizen' | 'worker' | 'ward_admin' | 'super_admin' | 'admin'
 export interface AuthContext {
   user: User
   role: AppRole
   profileId: string
+  assignedWardIds: string[]
+  isSuperAdmin: boolean
   client: SupabaseClient
 }
 
@@ -16,6 +18,14 @@ function env(name: string): string {
   const value = Deno.env.get(name)
   if (!value) throw new Error(`Missing server configuration: ${name}`)
   return value
+}
+
+export function isAdminRole(role: AppRole): boolean {
+  return role === 'admin' || role === 'super_admin' || role === 'ward_admin'
+}
+
+export function isSuperAdminRole(role: AppRole): boolean {
+  return role === 'admin' || role === 'super_admin'
 }
 
 export async function authenticate(
@@ -40,9 +50,41 @@ export async function authenticate(
   if (error || !profile || profile.account_status !== 'active')
     throw new Error('Active account access is required.')
   const role = profile.role as AppRole
-  if (!['citizen', 'worker', 'admin'].includes(role) || (roles && !roles.includes(role)))
+  const validRoles: AppRole[] = [
+    'citizen',
+    'worker',
+    'ward_admin',
+    'super_admin',
+    'admin',
+  ]
+  if (!validRoles.includes(role)) {
     throw new Error('This role is not authorized for the operation.')
-  return { user: userResult.user, role, profileId: profile.id, client }
+  }
+  if (roles) {
+    const allowed = roles.some((r) => r === role || (r === 'admin' && isAdminRole(role)))
+    if (!allowed) {
+      throw new Error('This role is not authorized for the operation.')
+    }
+  }
+
+  let assignedWardIds: string[] = []
+  if (role === 'ward_admin') {
+    const { data: wardAssignments, error: wardError } = await client
+      .from('ward_admins')
+      .select('ward_id')
+      .eq('profile_id', profile.id)
+    if (wardError) throw wardError
+    assignedWardIds = (wardAssignments ?? []).map((row) => row.ward_id as string)
+  }
+
+  return {
+    user: userResult.user,
+    role,
+    profileId: profile.id,
+    assignedWardIds,
+    isSuperAdmin: isSuperAdminRole(role),
+    client,
+  }
 }
 
 export function serviceClient(): SupabaseClient {

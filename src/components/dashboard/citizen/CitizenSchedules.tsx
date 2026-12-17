@@ -99,11 +99,31 @@ export function CitizenSchedules() {
                 <CalendarDays aria-hidden="true" size={20} />
               </span>
               <div className="min-w-0 flex-1">
-                <h3 className="font-semibold text-white">{schedule.categoryName}</h3>
+                <h3 className="text-ink font-semibold">{schedule.categoryName}</h3>
+                {schedule.vehicleNumber && (
+                  <p className="text-muted mt-0.5 text-xs">
+                    Vehicle: {schedule.vehicleNumber}
+                  </p>
+                )}
                 <p className="text-mist mt-1 flex items-center gap-1.5 text-sm">
                   <MapPin aria-hidden="true" size={14} />
                   Ward {schedule.wardNumber} · {schedule.wardName}
                 </p>
+                {schedule.collectionArea && (
+                  <p className="text-muted mt-1 text-xs">
+                    Area: {schedule.collectionArea}
+                  </p>
+                )}
+                {schedule.latitude !== null && schedule.longitude !== null && (
+                  <a
+                    className="text-neon mt-2 inline-block text-xs font-semibold"
+                    href={`https://www.google.com/maps/dir/?api=1&destination=${schedule.latitude},${schedule.longitude}`}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    View mapped location
+                  </a>
+                )}
               </div>
               <div className="border-line flex shrink-0 items-center gap-4 border-t pt-3 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-5">
                 <div>

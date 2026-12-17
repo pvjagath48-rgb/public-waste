@@ -3,17 +3,25 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import { ErrorBoundary } from './components/common/ErrorBoundary.tsx'
+import { LanguageProvider } from './context/LanguageContext.tsx'
+import { ThemeProvider } from './context/ThemeContext.tsx'
 
-const rootElement = document.getElementById('root')
-
-if (!rootElement) {
-  throw new Error('The application root element was not found.')
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch(() => {
+      // Non-blocking PWA service worker registration
+    })
+  })
 }
 
-createRoot(rootElement).render(
+createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
+    <ThemeProvider>
+      <LanguageProvider>
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
+      </LanguageProvider>
+    </ThemeProvider>
   </StrictMode>,
 )

@@ -16,9 +16,11 @@ export type {
   SignUpResult,
   UserProfile,
 } from './authService.ts'
-export { getFriendlyAuthError } from './authErrors.ts'
+export { getFriendlyAuthError, getFriendlyWorkflowError } from './authErrors.ts'
 export {
+  checkDuplicateComplaints,
   createCitizenComplaint,
+  detectWardFromCoordinates,
   getActiveWasteCategories,
   getCitizenComplaintDetail,
   getCitizenDashboardSummary,
@@ -28,8 +30,10 @@ export {
   listCitizenNotifications,
   listCollectionSchedules,
   listPublicWards,
+  lookupQrBin,
   markCitizenNotificationRead,
   markAllCitizenNotificationsRead,
+  setCitizenResidentialWard,
   subscribeToUserNotifications,
   subscribeToAuthorizedTable,
   submitCitizenFeedback,
@@ -47,10 +51,12 @@ export type {
 } from './citizenService.ts'
 export {
   assignAdminComplaint,
+  assignWorkerWard,
   cancelAdminAssignment,
   getAdminComplaintCounts,
   getAdminComplaintDetail,
   getAdminLookups,
+  getWorkerSelfInfo,
   getWorkerTaskDetail,
   listAdminComplaints,
   listWorkerTasks,
@@ -61,6 +67,8 @@ export {
   setAdminComplaintPriority,
   startWorkerTask,
   submitWorkerCompletion,
+  updateWorkerConsentLocation,
+  verifyComplaintWard,
   workflowStatuses,
 } from './complaintWorkflowService.ts'
 export type {
@@ -71,18 +79,23 @@ export type {
   AssignmentHistoryEntry,
   ComplaintPriority,
   CollectionEvidence,
+  WorkerSelfInfo,
   WorkflowHistoryEntry,
   WorkflowStatus,
   WorkerTaskDetail,
   WorkerTaskRow,
 } from './complaintWorkflowService.ts'
-export { getFriendlyWorkflowError } from './authErrors.ts'
 export { SupabaseConnectionError, testDatabaseConnection } from './databaseService.ts'
 export type { DatabaseConnectionCheck } from './databaseService.ts'
 export { invokeBackendFunction } from './backendFunctions.ts'
 export { getAdminAnalytics } from './adminAnalyticsService.ts'
-export type { AnalyticsData, AnalyticsFilters } from './adminAnalyticsService.ts'
+export type {
+  AnalyticsData,
+  AnalyticsFilters,
+  WardComparisonRow,
+} from './adminAnalyticsService.ts'
 export {
+  assignWardAdminToWard,
   getAdminStats,
   listAdminActivityLogs,
   listAdminCategories,
@@ -91,10 +104,41 @@ export {
   listAdminSettings,
   listAdminWards,
   listAdminWorkers,
+  listLiveWorkerLocations,
+  listSmartBins,
+  listWardAdminAssignments,
+  listWardCleanlinessRanking,
+  recordSmartBinTelemetry,
   saveAdminCategory,
   saveAdminSchedule,
   saveAdminSetting,
   saveAdminWard,
+  saveSmartBin,
+  sendTargetedNotification,
   setAdminProfileAccess,
+  setSuperAdminUserRole,
   updateAdminProfileDetails,
 } from './adminService.ts'
+export type {
+  AdminActivityLog,
+  AdminCategory,
+  AdminProfile,
+  AdminSchedule,
+  AdminStats,
+  AdminWard,
+  AdminWorker,
+  WardAdminAssignment,
+  WardCleanlinessRank,
+} from './adminService.ts'
+export {
+  getCurrentDevicePosition,
+  getExternalNavigationUrls,
+  getLocationPermissionState,
+  haversineDistanceMeters,
+  reverseGeocodeCoordinates,
+  startConsentLocationWatch,
+} from './gpsService.ts'
+export {
+  classifyWasteComplaint,
+  classifyWasteLocally,
+} from './aiClassificationService.ts'

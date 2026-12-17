@@ -10,11 +10,11 @@ interface StatusBadgeProps {
 }
 
 const tones: Record<StatusTone, string> = {
-  success: 'border-neon/20 bg-neon/8 text-neon',
-  warning: 'border-warning/20 bg-warning/8 text-warning',
-  danger: 'border-danger/20 bg-danger/8 text-danger',
+  success: 'border-neon/25 bg-neon/10 text-neon',
+  warning: 'border-warning/30 bg-warning/10 text-warning',
+  danger: 'border-danger/30 bg-danger/10 text-danger',
   neutral: 'border-line-bright bg-panel-raised text-mist',
-  info: 'border-sky-300/20 bg-sky-300/8 text-sky-200',
+  info: 'border-info/25 bg-info/10 text-info',
 }
 
 export function StatusBadge({
@@ -38,7 +38,7 @@ export function StatusBadge({
                 : tone === 'danger'
                   ? 'bg-danger'
                   : tone === 'info'
-                    ? 'bg-sky-200'
+                    ? 'bg-info'
                     : 'bg-muted'
           }`}
         />

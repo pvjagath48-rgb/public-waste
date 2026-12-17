@@ -30,7 +30,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <p className="eyebrow text-danger">Something went wrong</p>
             <h1
               id="error-title"
-              className="font-display mt-3 text-2xl font-semibold text-white"
+              className="font-display text-ink mt-3 text-2xl font-semibold"
             >
               This page could not be displayed.
             </h1>
@@ -39,7 +39,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               console for details.
             </p>
             <button
-              className="border-neon/70 bg-neon text-void mt-6 min-h-11 rounded-xl border px-4 py-2 text-sm font-semibold transition hover:bg-[#d6ff82]"
+              className="border-neon/70 bg-neon text-void mt-6 min-h-11 rounded-xl border px-4 py-2 text-sm font-semibold transition hover:opacity-90"
               onClick={() => window.location.reload()}
               type="button"
             >

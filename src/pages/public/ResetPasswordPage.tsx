@@ -85,7 +85,7 @@ export function ResetPasswordPage() {
           {linkExpired && (
             <p className="text-sm">
               <Link
-                className="text-neon font-medium hover:text-white"
+                className="text-neon hover:text-ink font-medium"
                 to="/forgot-password"
               >
                 Request another reset link
@@ -124,7 +124,7 @@ export function ResetPasswordPage() {
 function ButtonLinkForgot() {
   return (
     <Link
-      className="border-line-bright text-mist hover:border-neon/35 inline-flex min-h-11 items-center justify-center rounded-xl border px-4 text-sm font-semibold transition hover:text-white"
+      className="border-line-bright text-mist hover:border-neon/35 hover:text-ink inline-flex min-h-11 items-center justify-center rounded-xl border px-4 text-sm font-semibold transition"
       to="/forgot-password"
     >
       Request a new reset link

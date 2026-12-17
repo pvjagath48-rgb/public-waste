@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { AuthContext } from './authContext.ts'
 import { getSupabaseConfig } from '../lib/supabase.ts'
 import { getFriendlyAuthError } from '../services/authErrors.ts'
+import { stopActiveWorkerLocationTracking } from '../services/gpsService.ts'
 import {
   getCurrentSession,
   getOwnProfile,
@@ -47,6 +48,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         unsubscribe = subscribeToAuthChanges((nextSession) => {
           if (!active) return
           authEventReceived = true
+          if (!nextSession) {
+            void stopActiveWorkerLocationTracking()
+          }
           setSession(nextSession)
           setSessionError(null)
           setSessionLoading(false)

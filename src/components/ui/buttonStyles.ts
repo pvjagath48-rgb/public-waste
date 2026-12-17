@@ -3,11 +3,11 @@ export type ButtonSize = 'sm' | 'md' | 'lg'
 
 const variants: Record<ButtonVariant, string> = {
   primary:
-    'border border-neon/70 bg-neon text-void shadow-[0_0_24px_rgb(196_255_77/13%)] hover:bg-[#d6ff82] hover:shadow-[0_0_30px_rgb(196_255_77/22%)]',
+    'border border-neon/80 bg-neon text-void shadow-sm hover:opacity-92 hover:shadow-md',
   secondary:
-    'border border-line-bright bg-panel-raised text-white hover:border-neon/40 hover:bg-panel-soft',
-  ghost: 'border border-transparent text-mist hover:bg-white/5 hover:text-white',
-  danger: 'border border-danger/30 bg-danger/10 text-danger hover:bg-danger/15',
+    'border border-line-bright bg-panel-raised text-ink hover:border-neon/50 hover:bg-panel-soft',
+  ghost: 'border border-transparent text-mist hover:bg-panel-soft/70 hover:text-ink',
+  danger: 'border border-danger/35 bg-danger/10 text-danger hover:bg-danger/15',
 }
 
 const sizes: Record<ButtonSize, string> = {

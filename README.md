@@ -1,291 +1,300 @@
-# CleanCity Public Waste Management
+# CleanCity — Smart Ward-Wise Public Waste Management System
 
-A React, Vite, and TypeScript public waste management system with Supabase
-authentication, a citizen portal, and role-protected admin and worker complaint
-workflows.
+CleanCity is a responsive, role-secured municipal waste-management platform for citizens, field workers, Ward Admins, and Super Admins. It combines complaint reporting, ward-level operations, GPS and interactive maps, worker task management, notifications, analytics, reports, QR smart bins, AI-assisted waste classification, and PWA support.
 
-## Design system
+## Main Features
 
-The dark emerald visual tokens and global typography live in `src/index.css`.
-Reusable accessible controls are exported from `src/components/ui/index.ts`;
-the interactive catalog is available at `/system`. Use the shared `Button`,
-`Card`, `TextField`, `SelectField`, `Modal`, `StatusBadge`, `DataTable`,
-`Notification`, and feedback components rather than creating page-specific
-variants.
+- Dedicated Citizen, Worker, and Admin login portals
+- Super Admin and Ward Admin role separation with ward-scoped RLS
+- Citizen registration, profile management, residential ward lock, and avatar storage
+- Complaint submission with categories, priority, evidence uploads, incident time, GPS, ward detection, duplicate detection, and QR bin lookup
+- Eight-stage complaint lifecycle, deadlines, reassignment, reopen, feedback, and audit history
+- Worker schedules, assigned tasks, navigation, evidence upload, collection records, and consent-based live GPS
+- Interactive OpenStreetMap/Leaflet maps, ward boundaries, accuracy circles, markers, routes, and hotspots
+- Admin wards, staff, workers, schedules, categories, settings, logs, and Smart Bin management
+- Realtime notifications and notification preferences
+- Citizen, ward, and municipal analytics
+- CSV, PDF, and print report exports
+- English and Kannada interface support
+- Mobile-first layouts and installable PWA shell
 
-Page transitions, scroll reveals, hover feedback, and the sample counter use
-Framer Motion and honor reduced-motion preferences. The decorative Three.js
-scene is code-split, only loaded near the hero on motion-enabled tablet/desktop
-viewports, and has a non-WebGL fallback; smaller screens use the lightweight
-static illustration.
-Design-catalog values and rows are explicitly static previews.
+## Technology Stack
+
+- React 19, TypeScript, Vite
+- React Router
+- Tailwind CSS
+- Leaflet and React Leaflet
+- Supabase Authentication, PostgreSQL, RLS, Storage, Realtime, and Edge Functions
+- OpenStreetMap tiles and Nominatim
+- Recharts
+- jsPDF / jsPDF-AutoTable and Papa Parse
+- QRCode and jsQR
+- Framer Motion and Lucide icons
+- Node.js test runner and ESLint
+
+## Architecture
+
+```text
+Browser/PWA
+  -> React routes and role guards
+  -> Supabase Auth and profile verification
+  -> PostgREST/RPC/Storage/Realtime
+  -> PostgreSQL RLS and ward isolation
+  -> Supabase Edge Functions
+  -> External integrations: Nominatim, routing adapter, Gemini, IoT gateway
+```
+
+Key source areas:
+
+- `src/pages/` — public, citizen, worker, admin, and system routes
+- `src/components/dashboard/` — role dashboards and workflows
+- `src/components/maps/` — Leaflet maps and shared map layers
+- `src/services/` — Auth, complaints, workers, analytics, GPS, notifications, and backend calls
+- `src/utils/` — RBAC, ward/GPS logic, route optimization, and export safety
+- `supabase/migrations/` — ordered database schema and RLS migrations
+- `supabase/functions/` — privileged and external-service Edge Functions
+- `tests/` — static and behavioral automated verification
 
 ## Requirements
 
-- Node.js 24 or later
+- Node.js 24 or newer
 - npm
+- A Supabase project
+- HTTPS for real device GPS in deployed/mobile browsers
 
-## Run locally
+## Installation
 
 ```powershell
+git clone <repository-url>
+cd public-waste
 npm install
 Copy-Item .env.example .env
+```
+
+Fill the safe browser variables in `.env`:
+
+```ini
+VITE_SUPABASE_URL=https://your-project-ref.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_replace_with_your_key
+```
+
+The browser variables are public configuration only. Never add a Supabase service-role key, Gemini key, or IoT secret to a `VITE_` variable.
+
+## Local Development
+
+```powershell
 npm run dev
 ```
 
-Supabase environment values are optional for the public UI. To configure them:
+Open `http://localhost:5173`. Supabase URLs may use HTTP only for localhost; production must use HTTPS.
 
-1. In the Supabase Dashboard, open your project and go to **Project Settings >
-   API** to copy its **Project URL**.
-2. Go to **Project Settings > API Keys** and copy a **Publishable key** (it
-   starts with `sb_publishable_`). Do not copy a secret or service-role key.
-3. In the VS Code terminal at the project root, run `Copy-Item .env.example
-.env`, then open `.env` and replace both example values.
-4. Restart the Vite dev server after saving `.env`.
-
-The required variable names are `VITE_SUPABASE_URL` and
-`VITE_SUPABASE_PUBLISHABLE_KEY`.
-
-Only the publishable key belongs in this browser app. Never add a service-role
-or secret key to a `VITE_` variable. The database connectivity check is a
-read-only `GET` of the Supabase REST API root; it creates no tables and reads no
-application records. See `src/services/index.ts` for auth and database services.
-
-## Supabase database migrations
-
-Migrations are forward-only and preserve existing complaint data. The workflow
-migration replaces status check constraints to add the `verified` state; it
-does not drop tables or rows. Apply each migration once, in filename order, to
-the intended Supabase project:
-
-1. In the Supabase Dashboard, open **SQL Editor > New query**.
-2. Open each `.sql` file under `supabase/migrations/`, paste its full contents
-   into a separate query, and run them in order:
-   `20261211180000_core_identity.sql`,
-   `20261211180100_complaint_collection.sql`,
-   `20261211180200_schedules_feedback_audit.sql`,
-   `20261211180300_rls_storage_hardening.sql`,
-   `20261211180400_auth_profile_metadata.sql`,
-   `20261211180500_citizen_dashboard_read_rpc.sql`,
-   `20261211191600_complaint_workflow.sql`.
-3. Confirm each query succeeds before running the next. Do not rerun an already
-   applied migration; these are forward-only migrations, not reset scripts.
-
-Applying with SQL Editor does not mark the files as applied in Supabase CLI
-migration history. Baseline the schema before a later CLI `db push`; do not
-blindly push these already-applied files.
-
-The first account created through Supabase Auth receives the `citizen` role.
-After that account has a profile, a project owner can promote that specific
-account to the initial admin in SQL Editor by replacing the email below:
-
-```sql
-UPDATE public.profiles
-SET role = 'admin'
-WHERE email = lower('your-admin-email@example.com');
-```
-
-Verify that exactly one row was updated. Role and account-status changes are not available as direct table updates.
-After Phase 7, active admins can use the database-verified
-`pwm_admin_set_profile_access` function to assign citizen/worker access;
-administrator assignment remains a project-owner operation. Phase 7 creates a
-private evidence bucket with scoped object policies.
-
-## Authentication setup
-
-1. Apply `20261211180400_auth_profile_metadata.sql` after the Phase 7 migration.
-   The Auth trigger creates each profile from validated signup metadata and
-   always uses the database default `citizen` role. It ignores any submitted
-   role or account-status metadata.
-2. In **Authentication > URL Configuration**, set the Site URL to the local
-   origin (`http://localhost:5173`) during development. Add
-   `http://localhost:5173/login` and
-   `http://localhost:5173/reset-password` to the allowed redirect URLs. Add the
-   equivalent exact URLs for the deployed Vercel origin.
-3. In **Authentication > Providers > Email**, enable email/password sign-in and
-   configure email confirmation as required by the project. Registration
-   requests confirmation; the app supports both confirmation-required and
-   immediate-session configurations.
-4. Put only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in the
-   ignored local `.env` file, then run `npm run dev`. Password recovery sends a
-   link to `/reset-password`; users can request another link at
-   `/forgot-password`.
-
-Public registration has no role selector. An active admin can search active
-citizen accounts and provision a worker from the Admin dashboard. That
-database-verified operation changes the role and creates the employee record
-atomically; the user should sign in again to refresh their role. Provision the
-initial admin through a trusted project-owner operation in the Supabase SQL Editor; there is no
-service-role key or admin bootstrap credential in the browser app. Route role
-checks improve navigation only; PostgreSQL RLS remains the authorization
-boundary. The citizen dashboard uses the scoped
-`pwm_get_citizen_collection_records` RPC to retrieve resolution evidence only
-for an active citizen's own resolved complaint; it does not expose worker
-assignment identity.
-
-The complaint workflow is database-driven:
-
-1. Citizen submission creates a database-generated unique complaint number and
-   starts the complaint in `submitted`.
-2. An active admin verifies or rejects the report. Rejection requires a reason.
-3. An active admin assigns a verified complaint to an available worker. A
-   complaint can have only one active task; assignment and cancellation are
-   recorded in history.
-4. The assigned worker starts the task, records collected quantity, and uploads
-   private completion evidence. The collection record and task completion are
-   written atomically in PostgreSQL.
-5. An active admin verifies the stored after-image and resolution note before
-   moving the complaint to `resolved`.
-
-Authenticated clients cannot directly edit complaint priority/status/rejection
-fields, create collection tasks, or write collection records. The database
-validates state transitions and every privileged workflow RPC checks the
-active profile role independently of frontend route state. Admin complaint
-filters include search, category, ward, priority, status, and submitted-date
-range.
-
-## Database permission matrix
-
-| Principal                       | Allowed access                                                                                                                                                                                                                                                                   |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Public/anonymous                | Read wards, active waste categories, and scheduled collection dates. No profile, complaint, task, notification, feedback, audit-log, or evidence access.                                                                                                                         |
-| Citizen                         | Read their profile and complaints; update only their name, phone, and address; create complaints as themselves; read their notifications and mark them read; submit one rating for their own resolved complaint; upload/read evidence only for their own eligible complaint.     |
-| Worker                          | Read only assigned tasks and necessary complaint evidence; start assigned tasks and submit private completion evidence through database-verified functions. Workers cannot assign tasks or directly change task/complaint status.                                                |
-| Admin                           | Read/manage complaints, workers, assignments, wards, categories, and schedules; read authorized analytics and activity logs; view evidence for authorized complaints/tasks. Review, assignment, priority, cancellation, and resolution functions verify an active admin profile. |
-| Trusted server (`service_role`) | Bypasses RLS for trusted server-side workflows only. Never use its key in the browser or a `VITE_` variable.                                                                                                                                                                     |
-
-Evidence upload paths must follow
-`citizens/<auth-user-id>/<complaint-id>/<filename>` or
-`workers/<auth-user-id>/<task-id>/<filename>`. Workers may upload only to an
-assigned in-progress task. Uploads are append-only for browser roles; use
-`upsert: false`. Completion is accepted only when the after-image object exists
-in the private bucket. Status and assignment history are append-only, and
-complaint status changes notify the citizen in the same database transaction.
-Keep `pwm_private` out of the PostgREST exposed schemas list.
-
-## Checks
+Available checks:
 
 ```powershell
 npm run lint
 npm run format:check
 npm run build
+npm test
+npm run preview
 ```
 
-## Supabase Edge Functions (Phase 13)
+## Environment Variables
 
-The backend functions under `supabase/functions/` authenticate the incoming Supabase
-access token, verify the active profile role, validate JSON input with Zod, and then
-delegate transactional workflow changes to the existing PostgreSQL RPCs. The service
-role key is used only inside trusted Edge Function execution and must never be added
-to a `VITE_` variable or committed to the repository.
+| Variable                        | Location                | Purpose                                               |
+| ------------------------------- | ----------------------- | ----------------------------------------------------- |
+| `VITE_SUPABASE_URL`             | Browser `.env`          | Supabase project HTTPS URL                            |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Browser `.env`          | Public publishable key                                |
+| `VITE_ROUTING_ENGINE_URL`       | Optional browser `.env` | External routing adapter base URL                     |
+| `SUPABASE_URL`                  | Supabase Edge secret    | Server Supabase URL                                   |
+| `SUPABASE_ANON_KEY`             | Supabase Edge secret    | Server anon/publishable key                           |
+| `SUPABASE_SERVICE_ROLE_KEY`     | Supabase Edge secret    | Privileged server operations; never expose in browser |
+| `GEMINI_API_KEY`                | Supabase Edge secret    | Optional vision classification                        |
+| `IOT_INGEST_SECRET`             | Supabase Edge secret    | Shared smart-bin gateway header secret                |
 
-Install and authenticate the Supabase CLI, link the intended project, then configure
-the server-only secrets:
+Set Edge secrets with the Supabase CLI:
+
+```powershell
+npx supabase secrets set `
+  SUPABASE_URL="https://<project-ref>.supabase.co" `
+  SUPABASE_ANON_KEY="<publishable-key>" `
+  SUPABASE_SERVICE_ROLE_KEY="<service-role-key>"
+
+npx supabase secrets set GEMINI_API_KEY="<optional-gemini-key>"
+npx supabase secrets set IOT_INGEST_SECRET="<random-long-secret>"
+```
+
+## Supabase Setup
+
+1. Create or open a Supabase project.
+2. Configure the browser `.env` values.
+3. Link the project:
 
 ```powershell
 npx supabase login
 npx supabase link --project-ref <project-ref>
-npx supabase secrets set SUPABASE_URL="https://<project-ref>.supabase.co" SUPABASE_ANON_KEY="<publishable-or-anon-key>" SUPABASE_SERVICE_ROLE_KEY="<service-role-key>"
 ```
 
-Deploy each function after applying the database migrations:
+4. Apply every migration in filename order.
+5. Create the private Storage buckets used by migrations:
+   - `complaint-images`
+   - `collection-before-images`
+   - `collection-after-images`
+   - `pwm-complaint-evidence`
+   - `profile-avatars`
+6. Deploy Edge Functions.
+7. Configure authentication redirects.
+8. Test roles with separate accounts in separate browser sessions.
+
+## Database Migration Instructions
+
+Apply migrations once, exactly in filename order. From the project root:
+
+```powershell
+npx supabase db push
+```
+
+If migrations are applied through the SQL Editor, run every file in `supabase/migrations/` lexicographic filename order, ending with `20261217200000_phase20_audit_indexes.sql`. Do not skip migrations or reapply already-applied migrations. Preserve the migration history and back up production before applying changes.
+
+The migrations include core identity and wards, complaint/workflow operations, schedules and audit logs, RLS and private storage, profile metadata, dashboard RPCs, ward isolation, GPS/smart bins, self-role escalation protection, boundary lifecycle, citizen ward lock, worker management, reporting, notifications, AI/smart integrations, analytics, and audit indexes.
+
+## Authentication Setup
+
+In Supabase Dashboard → Authentication → URL Configuration:
+
+- Set **Site URL** to the production HTTPS URL or `http://localhost:5173` for local development.
+- Add redirect URLs for local and production variants of:
+  - `/login`
+  - `/login/admin`
+  - `/login/citizen`
+  - `/login/worker`
+  - `/reset-password`
+- Enable the required email/password provider.
+
+After registering the first account, promote only that account in SQL:
+
+```sql
+UPDATE public.profiles
+SET role = 'super_admin'
+WHERE email = lower('super-admin@example.com');
+```
+
+Route authorization is enforced in the client and backed by PostgreSQL RLS and server role checks. A user must also have an active profile.
+
+## Storage Configuration
+
+Keep evidence buckets private. The migrations create and protect private bucket policies; verify the following:
+
+- Citizen uploads are under `citizens/<profile-id>/<complaint-id>/`
+- Worker evidence is under `workers/<profile-id>/<task-id>/`
+- Ward Admin and Super Admin evidence access follows ward and complaint ownership
+- Signed download URLs expire
+- File MIME types and 10 MiB limits are enforced
+- Public URLs are not used for private complaint evidence
+
+Re-run a real upload/download test after production migration and bucket creation.
+
+## GPS Setup
+
+Real browser GPS requires HTTPS. Android Chrome and iOS Safari do not provide live geolocation to insecure LAN HTTP origins.
+
+Test:
+
+1. Deploy over HTTPS or use a trusted HTTPS tunnel.
+2. Allow location permission for Citizen complaint reporting.
+3. Verify coordinates, accuracy, address lookup, ward matching, and duplicate detection.
+4. Allow worker live-GPS sharing from the Worker portal.
+5. Verify an authorized Admin live map receives updates.
+6. Stop sharing and sign out; verify the watch stops and stored coordinates clear.
+
+Without HTTPS, expect the GPS service to report a secure-origin or permission error rather than fake coordinates.
+
+## Map Configuration
+
+Leaflet uses OpenStreetMap tiles and the browser network. Map features include polygon ward boundaries, complaint pins, smart bins, worker locations, accuracy circles, collection routes, and route geometry.
+
+Optional `VITE_ROUTING_ENGINE_URL` can point to a compatible routing adapter:
+
+```ini
+VITE_ROUTING_ENGINE_URL=https://router.example.com
+```
+
+Without it, route output is a geometric nearest-neighbor estimate rather than a live external route.
+
+## AI Configuration
+
+The system includes an on-device keyword classifier and an optional Gemini-backed `classify-waste` Edge Function. Set `GEMINI_API_KEY` in Supabase Edge secrets for vision classification. Without the secret, classification transparently uses the local heuristic path and users can select the category manually.
+
+AI suggestions do not automatically submit a complaint category or make the final decision.
+
+## IoT Configuration
+
+The `iot-bin-telemetry` Edge Function accepts authorized device submissions. Configure `IOT_INGEST_SECRET` and send the shared header:
+
+```text
+x-iot-device-key: <IOT_INGEST_SECRET>
+```
+
+IoT gateways must also provide the registered smart-bin identity and matching device ID. An external ESP32/MQTT/HTTP gateway is still required; no physical sensor gateway is bundled or assumed to be deployed.
+
+## Testing
+
+```powershell
+npm test
+npm run lint
+npm run format:check
+npm run build
+npm run preview
+```
+
+The test suite includes static and behavioral checks for RBAC, authentication, RLS declarations, ward isolation, GPS rules, maps, complaints, workers, schedules, notifications, reports, AI/smart integrations, storage, and PWA assets.
+
+Automated tests do not prove live Supabase policy execution, real camera/GPS permission behavior, third-party delivery, or physical hardware. Those require separate deployment and device verification.
+
+## Deploy Edge Functions
+
+Deploy the full function set:
 
 ```powershell
 $functions = @(
   'create-complaint', 'verify-complaint', 'assign-worker',
   'update-complaint-status', 'start-collection', 'complete-collection',
   'create-notification', 'get-dashboard-analytics', 'manage-worker',
-  'generate-report'
+  'generate-report', 'manage-ward-admin', 'create-staff-account',
+  'classify-waste', 'iot-bin-telemetry'
 )
-foreach ($function in $functions) { npx supabase functions deploy $function }
+foreach ($fn in $functions) { npx supabase functions deploy $fn }
 ```
 
-The browser calls functions through the authenticated Supabase client. For local
-function development, run `npx supabase functions serve <function-name>` only after
-setting the equivalent local secrets in a protected environment. Never paste a
-service-role key into frontend code, `.env.example`, browser storage, or a public log.
+Configure JWT verification and server-only secrets in the deployed project. Test privileged functions with expired/invalid/valid tokens and each role.
 
-## Maps and private evidence storage (Phase 14)
+## Production Deployment
 
-Apply `20261211191800_phase14_storage.sql` after the existing migrations. It creates
-the private `complaint-images`, `collection-before-images`, and
-`collection-after-images` buckets with MIME, size, ownership, signed-read, and
-authorized-delete policies. The existing `pwm-complaint-evidence` bucket remains in
-place for previously stored workflow evidence.
+Example Vercel workflow:
 
-Maps use Leaflet with OpenStreetMap tiles and visible attribution. Location capture is
-opt-in through the browser permission prompt; map clicks are also explicit. The app
-does not use `watchPosition`, background tracking, fabricated ward boundaries, or
-invented ward coordinates. Ward markers appear only when real coordinates are added
-to the database in a future schema change.
-
-## Realtime notifications (Phase 15)
-
-Apply `20261211191900_phase15_realtime.sql` after the prior migrations. It adds the
-`notifications`, `complaints`, and `collection_tasks` tables to the
-`supabase_realtime` publication and creates admin alerts for new complaints and
-submitted collection completions. Realtime delivery remains subject to the existing
-RLS policies; client subscriptions are filtered to the authenticated user's rows
-where a user ownership column exists, and channels are removed when components
-unmount.
-
-The project does not currently claim web push support. Browser push would require a
-configured push provider, service worker, VAPID credentials, and an explicit browser
-permission flow.
-
-## Project structure
-
-```text
-src/
-  assets/                 Images and other imported assets
-  components/
-    common/               Shared UI foundations, including error handling
-    dashboard/            Citizen, admin, and worker dashboard modules
-    forms/                Shared form components
-    layout/               Public and application navigation shells
-    ui/                   Reusable controls and feedback patterns
-    visuals/              Lazy-loaded environmental scene
-  context/                React context providers
-  hooks/                  Reusable React hooks
-  layouts/                Page-level layout foundations
-  lib/                    Third-party client setup
-  pages/
-    admin/                Admin route
-    citizen/              Citizen route
-    public/               Landing page and account/policy placeholders
-    system/               Interactive design-system catalog
-    worker/               Worker route
-  services/               Backend and external service integrations
-  styles/                 Additional global styles
-  types/                  Shared TypeScript domain types
-  utils/                  Pure utility functions
-supabase/
-  functions/              Supabase Edge Functions
-  migrations/             Database migrations
+```powershell
+npm run build
+npx vercel --prod
 ```
 
-## Important files
+Before promotion:
 
-- `src/App.tsx` — React Router route definitions.
-- `src/pages/public/HomePage.tsx` — responsive public landing page and sections.
-- `src/components/layout/PublicSiteLayout.tsx` — public navigation and legal footer.
-- `src/pages/public/LoginPage.tsx` and `src/pages/public/RegisterPage.tsx` — validated Supabase authentication forms.
-- `src/context/AuthContext.tsx` — persistent session state and database-loaded profile.
-- `src/components/common/RequireRole.tsx` — authenticated role-based route gate; RLS remains authoritative.
-- `src/services/authService.ts` — Supabase sign-in, signup, reset, profile, and logout operations.
-- `supabase/migrations/20261211180400_auth_profile_metadata.sql` — secure Auth-trigger profile creation for registration fields.
-- `src/pages/citizen/CitizenPage.tsx` — citizen-only responsive dashboard and module navigation.
-- `src/services/citizenService.ts` — RLS-scoped citizen complaint, schedule, feedback, notification, and profile operations.
-- `supabase/migrations/20261211180500_citizen_dashboard_read_rpc.sql` — citizen-owned resolved-complaint completion details.
-- `src/components/dashboard/admin/AdminComplaintManagement.tsx` — searchable admin complaint queue, workflow actions, evidence review, and audit history.
-- `src/components/dashboard/worker/WorkerTaskManagement.tsx` — assigned-task lifecycle, private evidence uploads, and completion submission.
-- `src/services/complaintWorkflowService.ts` — role-scoped workflow queries and database RPC calls.
-- `supabase/migrations/20261211191600_complaint_workflow.sql` — verified state, assignment history, transactional workflow functions, notifications, and transition guards.
-- `src/components/visuals/LazyEnvironmentVisual.tsx` — responsive 3D scene loader and fallback.
-- `src/components/layout/AppLayout.tsx` — shared navigation and page shell.
-- `src/components/common/ErrorBoundary.tsx` — visible fallback for render errors.
-- `src/lib/supabase.ts` — lazily initializes the Supabase client and reports missing configuration.
-- `src/types/waste.ts` — reusable waste-report and role types.
-- `vite.config.ts` — Vite, React, and Tailwind CSS Vite integration.
-- `eslint.config.js` and `.prettierrc.json` — linting and formatting configuration.
-- `.env.example` — names and placeholders for local Supabase environment variables.
+1. Set production browser variables in the hosting provider.
+2. Use HTTPS for the application, Supabase, and authentication redirects.
+3. Apply migrations and verify RLS with multiple role and ward test accounts.
+4. Deploy Edge Functions and set server secrets.
+5. Verify private Storage buckets and file upload/download policies.
+6. Set Supabase Site URL and allowed redirect URLs.
+7. Test login, logout, password reset, role redirects, maps, GPS, uploads, notifications, and mobile layouts.
+8. Review the security headers and SPA rewrite configuration in `vercel.json`.
+
+The PWA service worker caches only same-origin shell/assets. Supabase, external tiles, geocoding, and API traffic are not cached.
+
+## Documentation
+
+- `PROJECT_ARCHITECTURE.md`
+- `PROJECT_PROGRESS.md`
+- `PROJECT_ISSUES.md`
+- `SECURITY_AUDIT.md`
+- `TEST_REPORT.md`
+- `FINAL_PROJECT_REPORT.md`
+- `docs/SMART_WASTE_INTEGRATIONS.md`
